@@ -1,0 +1,443 @@
+package app.aaps.cgm.libre2.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import app.aaps.cgm.libre2.Libre2Sensor
+import app.aaps.cgm.libre2.nativelib.Libre2Gen2
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
+
+enum class Libre2ConnectionState { IDLE, SCANNING, CONNECTING, AUTHENTICATING, STREAMING, WAITING }
+
+interface Libre2BleListener {
+
+    /** Gen 1: gives the unlock payload for the next connection. Must save the higher unlock count first. */
+    fun gen1UnlockPayload(sensor: Libre2Sensor): ByteArray?
+
+    /** A full 46 byte frame. [plaintext] is true when it is already decrypted (gen 2). */
+    fun onFrame(sensor: Libre2Sensor, frame: ByteArray, plaintext: Boolean)
+}
+
+/**
+ * Bluetooth link to a Libre 2 / Libre 2 Plus sensor. Port of Juggluco Libre2GattCallback.java.
+ *
+ * The sensor sends one frame every minute in three notifications (20 + 18 + 8 bytes).
+ * Gen 1 unlocks with a single write. Gen 2 does a challenge / response first and then
+ * encrypts every frame. All work runs on one handler thread, so no locking is needed.
+ */
+@SuppressLint("MissingPermission")
+class Libre2BleManager(
+    private val context: Context,
+    private val aapsLogger: AAPSLogger,
+    private val listener: Libre2BleListener
+) {
+
+    private val _state = MutableStateFlow(Libre2ConnectionState.IDLE)
+    val state: StateFlow<Libre2ConnectionState> = _state.asStateFlow()
+
+    /** Last time a frame came in, 0 when none. */
+    private val _lastFrameTime = MutableStateFlow(0L)
+    val lastFrameTime: StateFlow<Long> = _lastFrameTime.asStateFlow()
+
+    private val thread = HandlerThread("Libre2Ble").apply { start() }
+    private val handler = Handler(thread.looper)
+
+    private val bluetoothManager get() = context.getSystemService(BluetoothManager::class.java)
+
+    private var sensor: Libre2Sensor? = null
+    private var gatt: BluetoothGatt? = null
+    private var scanning = false
+    private var phase = Phase.NONE
+    private var session = 0
+    private var retries = 0
+
+    private val frame = ByteArray(FRAME_BYTES)
+    private var have20 = false
+    private var have18 = false
+    private val authResponse = ByteArray(25)
+
+    private enum class Phase { NONE, GEN2_NOTIFY_LOGIN, GEN2_CHALLENGE, GEN2_RESPONSE, GEN1_UNLOCK, NOTIFY_DATA, STREAMING }
+
+    /** Starts (or restarts) the link to [newSensor]. */
+    fun connect(newSensor: Libre2Sensor) = handler.post {
+        stopInternal()
+        sensor = newSensor
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: connect ${newSensor.serial} ${newSensor.address}")
+        startScan()
+    }
+
+    fun disconnect() = handler.post {
+        stopInternal()
+        sensor = null
+        _state.value = Libre2ConnectionState.IDLE
+    }
+
+    private fun stopInternal() {
+        handler.removeCallbacksAndMessages(null)
+        stopScan()
+        closeSession()
+        gatt?.let {
+            runCatching { it.disconnect() }
+            runCatching { it.close() }
+        }
+        gatt = null
+        phase = Phase.NONE
+    }
+
+    // ---- scan and connect ----
+
+    private fun startScan() {
+        val target = sensor ?: return
+        // A known sensor only advertises for a moment each minute. A background connect catches it, a scan can miss it.
+        val known = target.address?.let { runCatching { bluetoothManager?.adapter?.getRemoteDevice(it) }.getOrNull() }
+        if (known != null && bluetoothManager?.adapter?.isEnabled == true) {
+            connectGatt(known, autoConnect = true)
+            return
+        }
+        val scanner = bluetoothManager?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
+        if (scanner == null) {
+            aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: Bluetooth is off")
+            retryLater(RECONNECT_DELAY)
+            return
+        }
+        val filters = mutableListOf(ScanFilter.Builder().setDeviceName(DEVICE_PREFIX + target.serial).build())
+        target.address?.let { filters += ScanFilter.Builder().setDeviceAddress(it).build() }
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        try {
+            scanner.startScan(filters, settings, scanCallback)
+            scanning = true
+            _state.value = Libre2ConnectionState.SCANNING
+            handler.postDelayed(scanTimeout, SCAN_TIMEOUT)
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.BGSOURCE, "Libre2 BLE: scan failed", e)
+            retryLater(RECONNECT_DELAY)
+        }
+    }
+
+    private fun stopScan() {
+        handler.removeCallbacks(scanTimeout)
+        if (!scanning) return
+        scanning = false
+        runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+    }
+
+    /** No advert seen: try a direct background connect to the known address. */
+    private val scanTimeout = Runnable {
+        stopScan()
+        val address = sensor?.address
+        val device = address?.let { runCatching { bluetoothManager?.adapter?.getRemoteDevice(it) }.getOrNull() }
+        if (device != null) connectGatt(device, autoConnect = true) else retryLater(RECONNECT_DELAY)
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            handler.post {
+                if (!scanning || !matches(result)) return@post
+                stopScan()
+                connectGatt(result.device, autoConnect = false)
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            handler.post {
+                aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: scan failed $errorCode")
+                scanning = false
+                retryLater(RECONNECT_DELAY)
+            }
+        }
+    }
+
+    private fun matches(result: ScanResult): Boolean {
+        val target = sensor ?: return false
+        val device = result.device
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: advert from ${device.address} name=${result.scanRecord?.deviceName}")
+        if (target.address != null && device.address.equals(target.address, ignoreCase = true)) return true
+        // The system cache of the device name is often empty, the advert has the real name.
+        val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull()
+        return name == DEVICE_PREFIX + target.serial
+    }
+
+    private fun connectGatt(device: BluetoothDevice, autoConnect: Boolean) {
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: connecting to ${device.address} auto=$autoConnect")
+        _state.value = Libre2ConnectionState.CONNECTING
+        gatt = device.connectGatt(context, autoConnect, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        if (gatt == null) retryLater(RECONNECT_DELAY)
+    }
+
+    private fun retryLater(delay: Long) {
+        if (sensor == null) return
+        _state.value = Libre2ConnectionState.WAITING
+        handler.postDelayed({ if (gatt == null && !scanning) startScan() }, delay)
+    }
+
+    private fun dropConnection(reason: String) {
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: drop connection: $reason")
+        gatt?.disconnect()
+    }
+
+    // ---- GATT ----
+
+    private val gattCallback = object : BluetoothGattCallback() {
+
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            handler.post {
+                if (g != gatt) return@post
+                aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: state=$newState status=$status")
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    _state.value = Libre2ConnectionState.AUTHENTICATING
+                    g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+                    if (!g.discoverServices()) dropConnection("discoverServices")
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    closeSession()
+                    runCatching { g.close() }
+                    gatt = null
+                    phase = Phase.NONE
+                    retryLater(RECONNECT_DELAY)
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            handler.post {
+                if (g != gatt) return@post
+                val target = sensor ?: return@post
+                val service = g.getService(SERVICE)
+                val login = service?.getCharacteristic(LOGIN)
+                val data = service?.getCharacteristic(DATA)
+                if (status != BluetoothGatt.GATT_SUCCESS || login == null || data == null) {
+                    dropConnection("service not found, status=$status")
+                    return@post
+                }
+                have20 = false
+                have18 = false
+                if (target.generation == 2) {
+                    phase = Phase.GEN2_NOTIFY_LOGIN
+                    if (!enableNotify(g, login)) dropConnection("notify login")
+                } else {
+                    val payload = listener.gen1UnlockPayload(target)
+                    if (payload == null) {
+                        dropConnection("no unlock payload")
+                        return@post
+                    }
+                    phase = Phase.GEN1_UNLOCK
+                    writeWithRetry(g, login, payload, "unlock")
+                }
+            }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            handler.post {
+                if (g != gatt) return@post
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    dropConnection("descriptor write status=$status")
+                    return@post
+                }
+                when (phase) {
+                    Phase.GEN2_NOTIFY_LOGIN -> {
+                        phase = Phase.GEN2_CHALLENGE
+                        val login = g.getService(SERVICE)?.getCharacteristic(LOGIN) ?: return@post dropConnection("login lost")
+                        writeWithRetry(g, login, byteArrayOf(0x20), "challenge request")
+                    }
+
+                    Phase.NOTIFY_DATA       -> {
+                        phase = Phase.STREAMING
+                        _state.value = Libre2ConnectionState.STREAMING
+                        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: streaming")
+                    }
+
+                    else                    -> Unit
+                }
+            }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            handler.post {
+                if (g != gatt || phase != Phase.GEN1_UNLOCK) return@post
+                if (status != BluetoothGatt.GATT_SUCCESS) return@post dropConnection("unlock write status=$status")
+                enableData(g)
+            }
+        }
+
+        @Deprecated("Used below Android 13")
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            val value = characteristic.value ?: return
+            onChanged(g, characteristic.uuid, value.copyOf())
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            onChanged(g, characteristic.uuid, value.copyOf())
+        }
+    }
+
+    private fun onChanged(g: BluetoothGatt, uuid: UUID, value: ByteArray) = handler.post {
+        if (g != gatt) return@post
+        when {
+            uuid == DATA && phase == Phase.STREAMING -> onDataPart(value)
+            uuid == LOGIN && phase == Phase.GEN2_CHALLENGE -> onChallenge(g, value)
+            uuid == LOGIN && phase == Phase.GEN2_RESPONSE -> onAuthResponse(g, value)
+        }
+    }
+
+    private fun onChallenge(g: BluetoothGatt, challenge: ByteArray) {
+        val target = sensor ?: return
+        val provisioning = target.provisioning
+        if (challenge.size != 14 || provisioning == null || provisioning.size != 12) return dropConnection("bad challenge ${challenge.size}")
+        closeSession()
+        val rootSlot = (provisioning[10].toInt() and 0xff) or ((provisioning[11].toInt() and 0xff) shl 8)
+        val newSession = Libre2Gen2.openSession(rootSlot, target.uid)
+        if (newSession <= 0) return dropConnection("open session $newSession")
+        val request = Libre2Gen2.bleAuth(newSession, BLE_AUTH_COMMAND, provisioning, challenge)
+        if (request == null || request.size != 19) {
+            Libre2Gen2.closeSession(newSession)
+            return dropConnection("auth request")
+        }
+        session = newSession
+        phase = Phase.GEN2_RESPONSE
+        val login = g.getService(SERVICE)?.getCharacteristic(LOGIN) ?: return dropConnection("login lost")
+        writeWithRetry(g, login, request, "auth request")
+    }
+
+    private fun onAuthResponse(g: BluetoothGatt, value: ByteArray) {
+        if (value.size == 7) {
+            value.copyInto(authResponse, 0)
+            return
+        }
+        if (value.size != 18) return dropConnection("auth response length ${value.size}")
+        value.copyInto(authResponse, 7)
+        if (session <= 0 || !Libre2Gen2.acceptBle(session, authResponse)) {
+            closeSession()
+            return dropConnection("auth not accepted")
+        }
+        enableData(g)
+    }
+
+    private fun enableData(g: BluetoothGatt) {
+        val data = g.getService(SERVICE)?.getCharacteristic(DATA) ?: return dropConnection("data lost")
+        phase = Phase.NOTIFY_DATA
+        retries = 0
+        tryEnableData(g, data)
+    }
+
+    private fun tryEnableData(g: BluetoothGatt, data: BluetoothGattCharacteristic) {
+        if (enableNotify(g, data)) return
+        if (++retries <= WRITE_RETRIES) handler.postDelayed({ if (g == gatt) tryEnableData(g, data) }, WRITE_RETRY_DELAY)
+        else dropConnection("notify data")
+    }
+
+    private fun onDataPart(value: ByteArray) {
+        when (value.size) {
+            20 -> {
+                value.copyInto(frame, 0)
+                have20 = true
+                have18 = false
+            }
+
+            18 -> if (have20) {
+                value.copyInto(frame, 20)
+                have18 = true
+            }
+
+            8  -> if (have20 && have18) {
+                have20 = false
+                have18 = false
+                value.copyInto(frame, 38)
+                handleFrame(frame.copyOf())
+            }
+
+            else -> aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: unexpected length ${value.size}")
+        }
+    }
+
+    private fun handleFrame(raw: ByteArray) {
+        val target = sensor ?: return
+        val gen2 = target.generation == 2
+        val plain = if (gen2) Libre2Gen2.decryptBle(session, raw) else raw
+        if (plain == null) {
+            aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: frame decrypt failed")
+            return
+        }
+        _lastFrameTime.value = System.currentTimeMillis()
+        try {
+            listener.onFrame(target, plain, gen2)
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.BGSOURCE, "Libre2 BLE: frame handling failed", e)
+        }
+    }
+
+    private fun closeSession() {
+        val s = session
+        session = 0
+        if (s > 0) Libre2Gen2.closeSession(s)
+    }
+
+    // ---- low level GATT helpers ----
+
+    private fun enableNotify(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic): Boolean {
+        if (!g.setCharacteristicNotification(characteristic, true)) return false
+        val descriptor = characteristic.getDescriptor(CCCD) ?: return false
+        val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeDescriptor(descriptor, value) == BluetoothGatt.GATT_SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            descriptor.value = value
+            @Suppress("DEPRECATION")
+            g.writeDescriptor(descriptor)
+        }
+    }
+
+    private fun write(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray): Boolean {
+        val type = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeCharacteristic(characteristic, value, type) == BluetoothGatt.GATT_SUCCESS
+        } else {
+            characteristic.writeType = type
+            @Suppress("DEPRECATION")
+            characteristic.value = value
+            @Suppress("DEPRECATION")
+            g.writeCharacteristic(characteristic)
+        }
+    }
+
+    private fun writeWithRetry(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, what: String, attempt: Int = 0) {
+        if (g != gatt) return
+        if (write(g, characteristic, value)) return
+        if (attempt < WRITE_RETRIES) handler.postDelayed({ writeWithRetry(g, characteristic, value, what, attempt + 1) }, WRITE_RETRY_DELAY)
+        else dropConnection("write $what")
+    }
+
+    companion object {
+
+        val SERVICE: UUID = UUID.fromString("0000fde3-0000-1000-8000-00805f9b34fb")
+        val LOGIN: UUID = UUID.fromString("0000f001-0000-1000-8000-00805f9b34fb")
+        val DATA: UUID = UUID.fromString("0000f002-0000-1000-8000-00805f9b34fb")
+        val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+        const val DEVICE_PREFIX = "ABBOTT"
+        private const val FRAME_BYTES = 46
+        private const val BLE_AUTH_COMMAND = 0x1f
+        private const val WRITE_RETRIES = 5
+        private const val WRITE_RETRY_DELAY = 100L
+        private const val RECONNECT_DELAY = 5_000L
+        private const val SCAN_TIMEOUT = 60_000L
+    }
+}

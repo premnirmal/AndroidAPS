@@ -1,0 +1,297 @@
+package app.aaps.cgm.libre2.compose
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import app.aaps.cgm.libre2.R
+import app.aaps.cgm.libre2.ble.Libre2ConnectionState
+import app.aaps.core.data.model.TrendArrow
+import app.aaps.core.ui.compose.AapsSpacing
+import app.aaps.core.ui.compose.AapsTheme
+
+/**
+ * CGM screen modelled on the Trio CGM view: a large glucose header, then grouped rows for the
+ * sensor and the connection, then the actions.
+ */
+@Composable
+fun Libre2Screen(
+    state: Libre2UiState,
+    formatDate: (Long) -> String,
+    onHistory: () -> Unit,
+    onScan: () -> Unit,
+    onReconnect: () -> Unit,
+    onRemove: () -> Unit,
+    healthConnect: Libre2HcState,
+    onGrantHealthConnect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(AapsSpacing.extraLarge),
+        verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)
+    ) {
+        GlucoseHeader(state)
+        if (!state.hasSensor) {
+            EmptyState()
+        } else {
+            Section(stringResource(R.string.libre2_section_sensor)) {
+                InfoRow(stringResource(R.string.libre2_serial), state.serial)
+                InfoRow(stringResource(R.string.libre2_type), stringResource(typeText(state.generation)))
+                InfoRow(stringResource(R.string.libre2_status), stringResource(phaseText(state.phase)), phaseColor(state.phase))
+                state.sensorStart?.let { InfoRow(stringResource(R.string.libre2_started), formatDate(it)) }
+                state.warmupRemainingMinutes?.let { InfoRow(stringResource(R.string.libre2_warmup_left), duration(it)) }
+                state.ageMinutes?.let { InfoRow(stringResource(R.string.libre2_age), duration(it)) }
+                state.remainingMinutes?.takeIf { state.phase == Libre2Phase.ACTIVE }?.let { InfoRow(stringResource(R.string.libre2_remaining), duration(it)) }
+            }
+            Section(stringResource(R.string.libre2_section_connection)) {
+                InfoRow(
+                    stringResource(R.string.libre2_bluetooth),
+                    if (state.streamingEnabled) stringResource(connectionText(state.connection)) else stringResource(R.string.libre2_streaming_off),
+                    if (state.connection == Libre2ConnectionState.STREAMING) AapsTheme.generalColors.bgInRange else null
+                )
+                state.lastPacketMinutesAgo?.let { InfoRow(stringResource(R.string.libre2_last_packet), minutesAgo(it)) }
+            }
+        }
+        Section(stringResource(R.string.libre2_health_connect_export)) {
+            when (healthConnect) {
+                Libre2HcState.UNAVAILABLE      -> Text(stringResource(R.string.libre2_health_connect_missing), modifier = Modifier.padding(vertical = AapsSpacing.large))
+                Libre2HcState.ON               -> Text(stringResource(R.string.libre2_health_connect_on), modifier = Modifier.padding(vertical = AapsSpacing.large))
+                Libre2HcState.NEEDS_PERMISSION -> TextButton(onClick = onGrantHealthConnect) { Text(stringResource(R.string.libre2_health_connect_export)) }
+            }
+        }
+        Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Nfc, contentDescription = null)
+            Text(stringResource(R.string.libre2_scan), modifier = Modifier.padding(start = AapsSpacing.medium))
+        }
+        if (state.hasSensor) {
+            OutlinedButton(onClick = onReconnect, enabled = state.streamingEnabled, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Bluetooth, contentDescription = null)
+                Text(stringResource(R.string.libre2_reconnect), modifier = Modifier.padding(start = AapsSpacing.medium))
+            }
+        }
+        OutlinedButton(onClick = onHistory, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.History, contentDescription = null)
+            Text(stringResource(R.string.libre2_bg_history), modifier = Modifier.padding(start = AapsSpacing.medium))
+        }
+        if (state.hasSensor) {
+            TextButton(onClick = onRemove, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Text(
+                    stringResource(R.string.libre2_remove_sensor),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = AapsSpacing.medium)
+                )
+            }
+        }
+    }
+}
+
+/** Separate screen with the glucose values read from the sensor. */
+@Composable
+fun Libre2HistoryScreen(
+    readings: List<Libre2ListItem>,
+    formatDate: (Long) -> String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(AapsSpacing.extraLarge)
+    ) {
+        if (readings.isEmpty()) {
+            Text(stringResource(R.string.libre2_bg_history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Section(stringResource(R.string.libre2_section_values)) {
+                readings.forEach { InfoRow(formatDate(it.time), if (it.trend == TrendArrow.NONE) it.glucose else "${it.glucose} ${it.trend.symbol}") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlucoseHeader(state: Libre2UiState) {
+    val colors = AapsTheme.generalColors
+    val color = when (state.bgLevel) {
+        Libre2BgLevel.NONE     -> MaterialTheme.colorScheme.onSurfaceVariant
+        Libre2BgLevel.LOW      -> colors.bgLow
+        Libre2BgLevel.HIGH     -> colors.bgHigh
+        Libre2BgLevel.IN_RANGE -> colors.bgInRange
+    }
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (state.glucose != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(state.glucose, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = color)
+                if (state.trend != TrendArrow.NONE) {
+                    Text(
+                        state.trend.symbol,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = color,
+                        modifier = Modifier.padding(start = AapsSpacing.medium)
+                    )
+                }
+            }
+        } else {
+            Text(
+                stringResource(R.string.libre2_header_no_value),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        state.minutesAgo?.let {
+            Text(minutesAgo(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (state.hasSensor) StatusChip(stringResource(phaseText(state.phase)), phaseColor(state.phase) ?: MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun StatusChip(text: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.15f),
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.padding(top = AapsSpacing.medium)
+    ) {
+        Text(
+            text,
+            color = color,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = AapsSpacing.large, vertical = AapsSpacing.small)
+        )
+    }
+}
+
+@Composable
+private fun EmptyState() {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(modifier = Modifier.padding(AapsSpacing.extraLarge), verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            Text(stringResource(R.string.libre2_no_sensor_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.libre2_no_sensor_text), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.libre2_only_one_app), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Column {
+        Text(
+            title.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = AapsSpacing.large, bottom = AapsSpacing.small)
+        )
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Column(modifier = Modifier.padding(horizontal = AapsSpacing.extraLarge, vertical = AapsSpacing.small)) { content() }
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String, valueColor: Color? = null) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = AapsSpacing.large),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyLarge,
+                color = valueColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.padding(start = AapsSpacing.medium)
+            )
+        }
+        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun minutesAgo(minutes: Long): String =
+    if (minutes < 1) stringResource(R.string.libre2_now) else stringResource(R.string.libre2_minutes_ago, minutes.toInt())
+
+@Composable
+private fun duration(minutes: Long): String =
+    if (minutes >= 24 * 60) stringResource(R.string.libre2_days_hours, (minutes / (24 * 60)).toInt(), ((minutes / 60) % 24).toInt())
+    else stringResource(R.string.libre2_hours_minutes, (minutes / 60).toInt(), (minutes % 60).toInt())
+
+@Composable
+private fun phaseColor(phase: Libre2Phase): Color? = when (phase) {
+    Libre2Phase.ACTIVE     -> AapsTheme.generalColors.bgInRange
+    Libre2Phase.WARMING_UP -> AapsTheme.generalColors.bgHigh
+    Libre2Phase.ENDED,
+    Libre2Phase.FAILED     -> MaterialTheme.colorScheme.error
+    else                   -> null
+}
+
+private fun phaseText(phase: Libre2Phase): Int = when (phase) {
+    Libre2Phase.NOT_STARTED -> R.string.libre2_phase_not_started
+    Libre2Phase.WARMING_UP  -> R.string.libre2_phase_warmup
+    Libre2Phase.ACTIVE      -> R.string.libre2_phase_active
+    Libre2Phase.ENDED       -> R.string.libre2_phase_ended
+    Libre2Phase.FAILED      -> R.string.libre2_phase_failed
+    Libre2Phase.NONE        -> R.string.libre2_phase_unknown
+}
+
+private fun typeText(generation: Int): Int = when (generation) {
+    0    -> R.string.libre2_type_libre1
+    2    -> R.string.libre2_type_libre2plus
+    else -> R.string.libre2_type_libre2
+}
+
+private fun connectionText(state: Libre2ConnectionState): Int = when (state) {
+    Libre2ConnectionState.IDLE           -> R.string.libre2_state_idle
+    Libre2ConnectionState.SCANNING       -> R.string.libre2_state_scanning
+    Libre2ConnectionState.CONNECTING     -> R.string.libre2_state_connecting
+    Libre2ConnectionState.AUTHENTICATING -> R.string.libre2_state_authenticating
+    Libre2ConnectionState.STREAMING      -> R.string.libre2_state_streaming
+    Libre2ConnectionState.WAITING        -> R.string.libre2_state_waiting
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun Libre2ScreenPreview() {
+    MaterialTheme {
+        Libre2Screen(
+            state = Libre2UiState(
+                hasSensor = true, serial = "0M0123ABCD", generation = 2, phase = Libre2Phase.ACTIVE, streamingEnabled = true,
+                glucose = "112 mg/dl", bgLevel = Libre2BgLevel.IN_RANGE, trend = TrendArrow.FLAT, minutesAgo = 0, sensorStart = 0,
+                ageMinutes = 4 * 24 * 60L, remainingMinutes = 11 * 24 * 60L, connection = Libre2ConnectionState.STREAMING, lastPacketMinutesAgo = 0
+            ),
+            formatDate = { "01.01.2026 10:00" }, onHistory = {}, onScan = {}, onReconnect = {}, onRemove = {}, healthConnect = Libre2HcState.ON, onGrantHealthConnect = {}
+        )
+    }
+}

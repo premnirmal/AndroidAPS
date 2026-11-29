@@ -1,0 +1,86 @@
+package app.aaps.cgm.libre2
+
+import android.Manifest
+import android.annotation.SuppressLint
+import app.aaps.cgm.libre2.compose.Libre2ComposeContent
+import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.plugin.PermissionGroup
+import app.aaps.core.interfaces.plugin.PluginBase
+import app.aaps.core.interfaces.plugin.PluginBaseWithPreferences
+import app.aaps.core.interfaces.plugin.PluginDescription
+import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.source.BgSource
+import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.core.ui.compose.icons.IcGenericCgm
+import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.IntKey
+import dev.zacsweers.metro.SingleIn
+import dev.zacsweers.metro.binding
+
+/**
+ * BG source that reads a FreeStyle Libre 2 / Libre 2 Plus sensor directly: NFC to start the
+ * sensor and enable streaming, then one value every minute over Bluetooth.
+ */
+@ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
+@IntKey(560)
+@SingleIn(AppScope::class)
+@Inject
+class Libre2SourcePlugin(
+    rh: ResourceHelper,
+    aapsLogger: AAPSLogger,
+    preferences: Preferences,
+    notificationManager: NotificationManager,
+    blePreCheck: BlePreCheck,
+    private val manager: Libre2Manager
+) : PluginBaseWithPreferences(
+    PluginDescription()
+        .mainType(PluginType.BGSOURCE)
+        .composeContent { _ -> Libre2ComposeContent(rh.gs(R.string.libre2_name), blePreCheck) }
+        .icon(IcGenericCgm)
+        .pluginName(TextRef.AndroidRes(R.string.libre2_name))
+        .preferencesVisibleInSimpleMode(false)
+        .description(TextRef.AndroidRes(R.string.libre2_description)),
+    ownPreferences = emptyList(),
+    aapsLogger, rh, preferences, notificationManager
+), BgSource {
+
+    override suspend fun onStart() {
+        manager.setActive(true)
+    }
+
+    override suspend fun onStop() {
+        manager.setActive(false)
+    }
+
+    override fun hasSensorError(): Boolean = (manager.sensor.value?.sensorState ?: 0) == SENSOR_FAILURE
+
+    @SuppressLint("InlinedApi")
+    override fun requiredPermissions(): List<PermissionGroup> = listOf(
+        PermissionGroup(
+            permissions = listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN),
+            rationaleTitle = InterfacesStrings.permission_bluetooth_title,
+            rationaleDescription = InterfacesStrings.permission_bluetooth_description,
+        )
+    )
+
+    override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
+        key = "bg_source_settings",
+        title = pluginDescription.pluginName!!,
+        items = listOf(BooleanKey.BgSourceUploadToNs),
+        icon = pluginDescription.icon
+    )
+
+    private companion object {
+
+        const val SENSOR_FAILURE = 6
+    }
+}
