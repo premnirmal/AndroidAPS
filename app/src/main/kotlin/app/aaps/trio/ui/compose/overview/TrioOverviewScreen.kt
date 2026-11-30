@@ -154,16 +154,6 @@ fun TrioOverviewScreen(
     var dismissedNotifications by remember { mutableStateOf(emptySet<Pair<Int, Long>>()) }
     var showNotificationSheet by remember { mutableStateOf(false) }
     var showBolusDialog by remember { mutableStateOf(false) }
-    var showSensorSheet by remember { mutableStateOf(false) }
-    // The sheet reads the sensor data itself when the screen starts and every time it opens, so it
-    // does not depend only on sensorInfo reaching this screen.
-    var shownSensorInfo by remember { mutableStateOf(sensorInfo) }
-    LaunchedEffect(sensorInfo) {
-        shownSensorInfo = sensorInfo
-    }
-    LaunchedEffect(showSensorSheet) {
-        loadSensorInfo()?.let { shownSensorInfo = it }
-    }
     val visibleNotifications = notifications.filterNot {
         it.instanceKey to it.date in dismissedNotifications
     }
@@ -237,7 +227,7 @@ fun TrioOverviewScreen(
         onTbrChipClick = onTbrChipClick,
         onIobChipClick = onIobChipClick,
         onBgClick = onBgSourceClick,
-        onSensorInfoClick = { showSensorSheet = true },
+        onSensorInfoClick = onBgSourceClick,
         paddingValues = paddingValues,
         activeSceneState = activeSceneState,
         now = now,
@@ -291,17 +281,6 @@ fun TrioOverviewScreen(
         )
     }
 
-    if (showSensorSheet) {
-        SensorInfoBottomSheet(
-            sensorInfo = shownSensorInfo,
-            now = now,
-            onDismiss = { showSensorSheet = false },
-            onOpenSettings = {
-                showSensorSheet = false
-                onBgSourceClick()
-            }
-        )
-    }
 }
 
 @Composable
@@ -401,7 +380,7 @@ private fun TrioOverviewContent(
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+                    verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)
                 ) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)

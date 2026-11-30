@@ -164,8 +164,7 @@ fun TrioMainScreen(
                         onStopBolus = onStopBolus,
                         timeInRangeTodayFlow = mainViewModel.timeInRangeToday,
                         formatDuration = mainViewModel::formatDuration,
-                        sensorInfo = sensorInfo,
-                        loadSensorInfo = mainViewModel::loadSensorInfo
+                        sensorInfo = sensorInfo
                     )
                 )
 

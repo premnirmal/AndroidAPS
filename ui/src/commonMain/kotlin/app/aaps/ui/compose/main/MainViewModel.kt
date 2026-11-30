@@ -177,7 +177,6 @@ class MainViewModel(
         activePlugin, config, persistenceLayer, rxBus, preferences, profileUtil, dateUtil, aapsLogger, viewModelScope
     )
     val sensorInfo: StateFlow<SensorInfo> get() = trioOverviewData.sensorInfo
-    suspend fun loadSensorInfo(): SensorInfo? = trioOverviewData.loadSensorInfo()
 
     // Event-driven state (drawer, dialogs, simple-mode preference). Imperative .update{} calls
     // from user actions and preference observers land here.

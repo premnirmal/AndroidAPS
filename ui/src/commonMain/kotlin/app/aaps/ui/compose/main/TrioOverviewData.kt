@@ -82,11 +82,6 @@ internal class TrioOverviewData(
         sensorInfoRefresh.update { it + 1 }
     }
 
-    suspend fun loadSensorInfo(): SensorInfo? {
-        config.initProgressFlow.first { it.done }
-        return readSensorInfo()
-    }
-
     private suspend fun readSensorInfo(): SensorInfo? =
         try {
             val source = activePlugin.activeBgSource

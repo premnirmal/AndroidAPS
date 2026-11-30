@@ -679,10 +679,6 @@ internal class MainViewModelTest {
         viewModel.refreshSensorInfo()
         main.scheduler.runCurrent()
         assertThat(viewModel.sensorInfo.value).isEqualTo(SensorInfo(startedAt = 1_000L, batteryLevel = 50))
-
-        // The sheet reads the data itself when it opens.
-        whenever(bgSource.sensorBatteryLevel).thenReturn(40)
-        assertThat(runBlocking { viewModel.loadSensorInfo() }).isEqualTo(SensorInfo(startedAt = 1_000L, batteryLevel = 40))
         viewModel.viewModelScope.cancel()
     }
 
