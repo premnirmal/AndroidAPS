@@ -636,21 +636,18 @@ private fun GlucoseChartContent(
             val glucoseBottom = iobTop - GLUCOSE_TO_IOB_GAP.toPx()
             val glucoseChartHeight = (glucoseBottom - glucoseTop).coerceAtLeast(1f)
 
-            // Y range in user units, from the visible readings/predictions plus the target marks.
+            // Leave 20% below and above the visible readings and predictions.
             val visibleValues = (sorted + rawSorted).map { it.value } +
                 visiblePredictions.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }.map { it.value }
-            val defaultYMin = 0.75f * lowMark
-            val defaultYMax = 1.25f * highMark
-            val yMin = (visibleValues.minOrNull() ?: lowMark).coerceAtMost(lowMark).coerceAtMost(defaultYMin)
-            val yMax = (visibleValues.maxOrNull() ?: highMark).coerceAtLeast(highMark).coerceAtLeast(defaultYMax)
+            val yMin = 0.8 * (visibleValues.minOrNull() ?: lowMark)
+            val yMax = 1.2 * (visibleValues.maxOrNull() ?: highMark)
             val ySpan = (yMax - yMin).coerceAtLeast(0.1)
 
             fun xFor(millis: Long): Float =
                 leftGutter + ((millis - viewportStartMillis).toFloat() / viewportDurationMillis) * chartWidth
 
             fun yFor(value: Double): Float {
-                val clamped = value.coerceIn(yMin, yMax)
-                return glucoseBottom - (((clamped - yMin) / ySpan).toFloat()) * glucoseChartHeight
+                return glucoseBottom - (((value - yMin) / ySpan).toFloat()) * glucoseChartHeight
             }
 
             // Horizontal gridlines with value labels.
@@ -671,20 +668,24 @@ private fun GlucoseChartContent(
 
             val dashLength = AapsSpacing.glucoseThresholdDashLength.toPx()
             val thresholdDash = PathEffect.dashPathEffect(floatArrayOf(dashLength, dashLength))
-            drawLine(
-                color = lowThresholdColor,
-                start = Offset(leftGutter, yFor(lowMark)),
-                end = Offset(size.width, yFor(lowMark)),
-                strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
-                pathEffect = thresholdDash,
-            )
-            drawLine(
-                color = highThresholdColor,
-                start = Offset(leftGutter, yFor(highMark)),
-                end = Offset(size.width, yFor(highMark)),
-                strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
-                pathEffect = thresholdDash,
-            )
+            if (lowMark in yMin..yMax) {
+                drawLine(
+                    color = lowThresholdColor,
+                    start = Offset(leftGutter, yFor(lowMark)),
+                    end = Offset(size.width, yFor(lowMark)),
+                    strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
+                    pathEffect = thresholdDash,
+                )
+            }
+            if (highMark in yMin..yMax) {
+                drawLine(
+                    color = highThresholdColor,
+                    start = Offset(leftGutter, yFor(highMark)),
+                    end = Offset(size.width, yFor(highMark)),
+                    strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
+                    pathEffect = thresholdDash,
+                )
+            }
 
             // Time grid lines; spacing adapts to keep lines roughly a finger apart
             val tickIntervalMillis = chooseTimeGridInterval(viewportDurationMillis, chartWidth)
