@@ -109,6 +109,10 @@ import app.aaps.core.ui.compose.MetroAppCompatActivity
 import app.aaps.core.ui.compose.MetroViewModelFactoryOwner
 import app.aaps.core.ui.compose.LocalSnackbarHostState
 import app.aaps.core.ui.compose.navigation.NavigationRequest
+import app.aaps.cgm.libre2.Libre2Manager
+import app.aaps.cgm.libre2.Libre2SourcePlugin
+import android.nfc.NfcAdapter
+import android.nfc.Tag
 import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
 import app.aaps.implementation.plugin.PluginPermissionsImpl
 import app.aaps.implementation.protection.BiometricCheck
@@ -202,6 +206,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
     @Inject lateinit var graphViewModelFactory: GraphViewModel.Factory
     @Inject lateinit var chipsViewModelFactory: ChipsViewModel.Factory
     @Inject lateinit var overviewDataCache: OverviewDataCache
+    @Inject lateinit var libre2Manager: Libre2Manager
 
     private var accessTree: ActivityResultLauncher<Uri?>? = null
     private var requestMultiplePermissions: ActivityResultLauncher<Array<String>>? = null
@@ -257,6 +262,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
 
     private var navController: NavHostController? = null
     private val _autoShowNotifications = mutableStateOf(false)
+    private val _openLibre2 = mutableStateOf(false)
     private val disposable = CompositeDisposable()
 
     override fun onMembersInjected() {
@@ -287,6 +293,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         // confirmation. It also covers the dialogs, because this window stays visible under them. System and
         // accessibility overlays still show. Needs HIDE_OVERLAY_WINDOWS.
         window.setHideOverlayWindows(true)
+        if (savedInstanceState == null) handleNfcIntent(intent)
 
         // Activity result launchers (from base class)
         accessTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -382,6 +389,15 @@ class ComposeMainActivity : MetroAppCompatActivity() {
     private fun AppContent(navController: NavHostController) {
         // Trigger initial refresh when app content first appears (after init completes)
         LaunchedEffect(Unit) { refreshOnResume() }
+
+        // A Libre sensor held to the phone: open the Libre 2 screen, which reads the waiting tag.
+        val openLibre2 by _openLibre2
+        LaunchedEffect(openLibre2) {
+            if (openLibre2) {
+                handleNavigationRequest(NavigationRequest.Plugin(Libre2SourcePlugin::class.simpleName!!), navController)
+                _openLibre2.value = false
+            }
+        }
 
         // Track last navigated route as a Crashlytics custom key for crash reports
         DisposableEffect(navController) {
@@ -859,6 +875,20 @@ class ComposeMainActivity : MetroAppCompatActivity() {
 
     private fun updateButtons() {
         permissionsViewModel.refresh()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleNfcIntent(intent)
+    }
+
+    private fun handleNfcIntent(intent: Intent?) {
+        if (intent?.action == NfcAdapter.ACTION_TECH_DISCOVERED) {
+            @Suppress("DEPRECATION")
+            val tag = intent.getParcelableExtra<Tag>(NfcAdapter.EXTRA_TAG) ?: return
+            libre2Manager.offerTag(tag)
+            _openLibre2.value = true
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

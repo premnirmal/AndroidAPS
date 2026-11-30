@@ -1,0 +1,94 @@
+package app.aaps.cgm.libre2
+
+import app.aaps.cgm.libre2.nativelib.Libre2Result
+import app.aaps.cgm.libre2.nativelib.Libre2Result.HistoryPoint
+import app.aaps.core.data.model.TrendArrow
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+
+class Libre2ReadingsTest {
+
+    private val start = 500_000_000L
+    private val startMs = Libre2Readings.startMillis(start)
+
+    private fun result(
+        status: Int = 0,
+        minute: Int = 100,
+        glucose: Int = 120,
+        quality: Int = 0,
+        trend: Int = 3,
+        history: List<HistoryPoint> = emptyList()
+    ) = Libre2Result(status, start, minute, glucose, quality, 0, 0, trend, history, ByteArray(0))
+
+    @Test
+    fun startMillisAddsBase() {
+        assertThat(Libre2Readings.startMillis(0)).isEqualTo(1262304000L * 1000)
+    }
+
+    @Test
+    fun trendCodes() {
+        assertThat(Libre2Readings.trend(1)).isEqualTo(TrendArrow.SINGLE_DOWN)
+        assertThat(Libre2Readings.trend(2)).isEqualTo(TrendArrow.FORTY_FIVE_DOWN)
+        assertThat(Libre2Readings.trend(3)).isEqualTo(TrendArrow.FLAT)
+        assertThat(Libre2Readings.trend(4)).isEqualTo(TrendArrow.FORTY_FIVE_UP)
+        assertThat(Libre2Readings.trend(5)).isEqualTo(TrendArrow.SINGLE_UP)
+        assertThat(Libre2Readings.trend(0)).isEqualTo(TrendArrow.NONE)
+        assertThat(Libre2Readings.trend(7)).isEqualTo(TrendArrow.NONE)
+    }
+
+    @Test
+    fun timesComeFromSensorStartWhenClockFits() {
+        val now = startMs + 100 * 60_000L + 30_000L
+        val history = listOf(
+            HistoryPoint(90, 0, 110),
+            HistoryPoint(85, 0, 100),
+            HistoryPoint(95, 1, 115), // bad quality
+            HistoryPoint(80, 0, 0),   // no value
+            HistoryPoint(100, 0, 120) // same minute as current
+        )
+        val readings = Libre2Readings.from(result(history = history), now, withHistory = true)
+
+        assertThat(readings).containsExactly(
+            Libre2Reading(startMs + 85 * 60_000L, 100, TrendArrow.NONE),
+            Libre2Reading(startMs + 90 * 60_000L, 110, TrendArrow.NONE),
+            Libre2Reading(startMs + 100 * 60_000L, 120, TrendArrow.FLAT)
+        ).inOrder()
+    }
+
+    @Test
+    fun sameReadingGetsSameTimeOnEveryScan() {
+        val first = Libre2Readings.from(result(), startMs + 100 * 60_000L, withHistory = false)
+        val second = Libre2Readings.from(result(), startMs + 100 * 60_000L + 50_000L, withHistory = false)
+        assertThat(first.single().timestamp).isEqualTo(second.single().timestamp)
+    }
+
+    @Test
+    fun usesPhoneClockWhenSensorTimeDoesNotFit() {
+        val now = startMs + 100 * 60_000L + 24 * 3600_000L
+        val readings = Libre2Readings.from(result(history = listOf(HistoryPoint(85, 0, 100))), now, withHistory = true)
+
+        assertThat(readings.map { it.timestamp }).containsExactly(now - 15 * 60_000L, now).inOrder()
+    }
+
+    @Test
+    fun historyIsSkippedWhenNotWanted() {
+        val now = startMs + 100 * 60_000L
+        val readings = Libre2Readings.from(result(history = listOf(HistoryPoint(85, 0, 100))), now, withHistory = false)
+        assertThat(readings).hasSize(1)
+    }
+
+    @Test
+    fun noReadingsWhenStatusOrQualityIsBad() {
+        val now = startMs + 100 * 60_000L
+        assertThat(Libre2Readings.from(result(status = 1), now, withHistory = true)).isEmpty()
+        assertThat(Libre2Readings.from(result(quality = 4), now, withHistory = true)).isEmpty()
+        assertThat(Libre2Readings.from(result(glucose = 0), now, withHistory = true)).isEmpty()
+    }
+
+    @Test
+    fun valuesAreLimitedToSensorRange() {
+        val now = startMs + 100 * 60_000L
+        assertThat(Libre2Readings.from(result(glucose = 700), now, false).single().mgdl).isEqualTo(Libre2Readings.MAX_MGDL)
+        assertThat(Libre2Readings.from(result(glucose = 20), now, false).single().mgdl).isEqualTo(Libre2Readings.MIN_MGDL)
+    }
+}

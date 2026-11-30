@@ -222,22 +222,27 @@ abstract class GenerateKeyStringsTask : DefaultTask() {
                 // Translations, one map per locale, filled the same chunked way and for the same
                 // reason. Only names the base locale has: a translation carrying a name that was
                 // deleted from strings.xml would otherwise resurrect it.
+                // Each locale is its own nested object, so its own class file. In one class, the
+                // strings of all locales together go over the 64K constant pool limit of a JVM
+                // class ("Class too large") - :core:ui did after a Crowdin update.
                 val known = entries.map { it.first }.toSet()
                 val translations = readTranslations(res, known)
                 translations.forEach { (locale, pairs) ->
                     val id = locale.asMethodSuffix()
                     val localeChunks = pairs.chunked(VALUES_PER_METHOD)
-                    append("    private val values_$id: MutableMap<String, String> = mutableMapOf<String, String>().also {\n")
-                    localeChunks.indices.forEach { i -> append("        part${id}_$i(it)\n") }
-                    append("    }\n\n")
+                    append("    private object Locale_$id {\n\n")
+                    append("        val values: MutableMap<String, String> = mutableMapOf<String, String>().also {\n")
+                    localeChunks.indices.forEach { i -> append("            part$i(it)\n") }
+                    append("        }\n\n")
                     localeChunks.forEachIndexed { i, chunk ->
-                        append("    private fun part${id}_$i(m: MutableMap<String, String>) {\n")
-                        chunk.forEach { (name, text) -> append("        m[\"$name\"] = ${text.asKotlinLiteral()}\n") }
-                        append("    }\n\n")
+                        append("        private fun part$i(m: MutableMap<String, String>) {\n")
+                        chunk.forEach { (name, text) -> append("            m[\"$name\"] = ${text.asKotlinLiteral()}\n") }
+                        append("        }\n\n")
                     }
+                    append("    }\n\n")
                 }
                 append("    private val byLocale: Map<String, Map<String, String>> = mapOf(\n")
-                translations.keys.forEach { locale -> append("        \"$locale\" to values_${locale.asMethodSuffix()},\n") }
+                translations.keys.forEach { locale -> append("        \"$locale\" to Locale_${locale.asMethodSuffix()}.values,\n") }
                 append("    )\n\n")
                 // The language setting stores "cs", the translations are keyed "cs-CZ". Resolving
                 // that per string would be a scan per lookup, so the alias is built once here.
@@ -246,7 +251,7 @@ abstract class GenerateKeyStringsTask : DefaultTask() {
                 val byLanguage = translations.keys.groupBy { it.substringBefore('-') }
                 append("    /** `cs` to the `cs-CZ` map, so the language setting resolves without a scan. */\n")
                 append("    private val byLanguage: Map<String, Map<String, String>> = mapOf(\n")
-                byLanguage.forEach { (language, tags) -> append("        \"$language\" to values_${tags.first().asMethodSuffix()},\n") }
+                byLanguage.forEach { (language, tags) -> append("        \"$language\" to Locale_${tags.first().asMethodSuffix()}.values,\n") }
                 append("    )\n\n")
                 append("    /**\n")
                 append("     * The text for [name] in [locale], falling back to English.\n")

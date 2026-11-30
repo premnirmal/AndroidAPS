@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.maintenance.ImportExportPrefs
+import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
@@ -53,7 +54,8 @@ class TreatmentsViewModel(
     val rxBus: RxBus,
     // Removing a record goes through the master on every role, see BatchAction.Remove.
     val batchExecutor: BatchExecutor,
-    val config: Config
+    val config: Config,
+    val iobCobCalculator: IobCobCalculator
 ) : ViewModel() {
 
     /**
@@ -88,6 +90,17 @@ class TreatmentsViewModel(
             rxBus = rxBus,
             batchExecutor = batchExecutor,
             config = config
+        )
+    }
+
+    val bgViewModel: BgViewModel by lazy {
+        BgViewModel(
+            iobCobCalculator = iobCobCalculator,
+            persistenceLayer = persistenceLayer,
+            profileUtil = profileUtil,
+            rh = rh,
+            dateUtil = dateUtil,
+            aapsLogger = aapsLogger
         )
     }
 

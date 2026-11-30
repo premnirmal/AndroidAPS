@@ -192,6 +192,7 @@ dependencies {
     implementation(project(":database:impl"))
     implementation(project(":database:persistence"))
     implementation(project(":pump:virtual"))
+    implementation(project(":cgm:libre2"))
     implementation(project(":workflow"))
     implementation(libs.androidx.car.app)
     implementation(libs.androidx.core)
