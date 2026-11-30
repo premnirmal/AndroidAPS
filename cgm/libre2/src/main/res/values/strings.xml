@@ -8,6 +8,7 @@
     <string name="libre2_only_one_app">Only one app can connect to the sensor. Stop the Libre app, xDrip+ or Juggluco for this sensor before you scan it.</string>
 
     <string name="libre2_scan">Scan sensor</string>
+    <string name="libre2_health_connect_title">Health connect</string>
     <string name="libre2_health_connect_export">Export to Health Connect</string>
     <string name="libre2_health_connect_on">Glucose values are sent to Health Connect.</string>
     <string name="libre2_health_connect_missing">Health Connect is not available on this phone.</string>

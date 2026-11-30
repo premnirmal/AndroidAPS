@@ -82,7 +82,7 @@ fun Libre2Screen(
                 state.lastPacketMinutesAgo?.let { InfoRow(stringResource(R.string.libre2_last_packet), minutesAgo(it)) }
             }
         }
-        Section(stringResource(R.string.libre2_health_connect_export)) {
+        Section(stringResource(R.string.libre2_health_connect_title)) {
             when (healthConnect) {
                 Libre2HcState.UNAVAILABLE      -> Text(stringResource(R.string.libre2_health_connect_missing), modifier = Modifier.padding(vertical = AapsSpacing.large))
                 Libre2HcState.ON               -> Text(stringResource(R.string.libre2_health_connect_on), modifier = Modifier.padding(vertical = AapsSpacing.large))
