@@ -262,7 +262,7 @@ fun TrioOverviewScreen(
         graphContent = { chartHeight ->
             GlucoseChart(
                 graphViewModel = graphViewModel,
-                height = chartHeight,
+                height = chartHeight + 20.dp,
                 modifier = Modifier.fillMaxWidth()
             )
         }

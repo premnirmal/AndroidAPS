@@ -122,10 +122,10 @@ private val INSPECT_EDGE_ZONE = 44.dp
 private const val LIVE_EDGE_TOLERANCE_MILLIS = 2_000L
 
 // Band layout, top to bottom: basal strip, glucose area, IOB/COB strip, then the time axis labels.
-private val BASAL_STRIP_HEIGHT = 40.dp
+private val BASAL_STRIP_HEIGHT = 36.dp
 private val STRIP_TO_GLUCOSE_GAP = 8.dp
 private val GLUCOSE_TO_IOB_GAP = 8.dp
-private val IOB_STRIP_HEIGHT = 50.dp
+private val IOB_STRIP_HEIGHT = 42.dp
 private val BOLUS_MARKER_TOP_MARGIN = 10.dp
 private const val BOLUS_VALUE_THRESHOLD_UNITS = 0.5
 // Smoothed readings further apart than this are not joined, so a sensor gap shows as a gap.
@@ -636,11 +636,12 @@ private fun GlucoseChartContent(
             val glucoseBottom = iobTop - GLUCOSE_TO_IOB_GAP.toPx()
             val glucoseChartHeight = (glucoseBottom - glucoseTop).coerceAtLeast(1f)
 
-            // Leave 20% below and above the visible readings and predictions.
+            // Leave 10% below and 20% above the visible readings and predictions.
             val visibleValues = (sorted + rawSorted).map { it.value } +
                 visiblePredictions.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }.map { it.value }
-            val yMin = 0.8 * (visibleValues.minOrNull() ?: lowMark)
-            val yMax = 1.2 * (visibleValues.maxOrNull() ?: highMark)
+            // The axis always reaches the low and high marks, so the target band stays visible
+            val yMin = minOf(0.9 * (visibleValues.minOrNull() ?: lowMark), lowMark)
+            val yMax = maxOf(1.2 * (visibleValues.maxOrNull() ?: highMark), highMark)
             val ySpan = (yMax - yMin).coerceAtLeast(0.1)
 
             fun xFor(millis: Long): Float =
