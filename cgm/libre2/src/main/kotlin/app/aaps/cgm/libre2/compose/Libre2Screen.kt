@@ -129,7 +129,7 @@ fun Libre2Screen(
         } else {
             Section(stringResource(R.string.libre2_section_sensor)) {
                 InfoRow(stringResource(R.string.libre2_serial), state.serial)
-                InfoRow(stringResource(R.string.libre2_type), stringResource(typeText(state.generation)))
+                InfoRow(stringResource(R.string.libre2_type), stringResource(typeText(state.generation, state.wearMinutes)))
                 InfoRow(stringResource(R.string.libre2_status), stringResource(phaseText(state.phase)), phaseColor(state.phase))
                 state.sensorStart?.let { InfoRow(stringResource(R.string.libre2_started), formatDate(it)) }
                 state.warmupRemainingMinutes?.let { InfoRow(stringResource(R.string.libre2_warmup_left), duration(it)) }
@@ -322,11 +322,14 @@ private fun phaseText(phase: Libre2Phase): Int = when (phase) {
     Libre2Phase.NONE        -> R.string.libre2_phase_unknown
 }
 
-private fun typeText(generation: Int): Int = when (generation) {
-    0    -> R.string.libre2_type_libre1
-    2    -> R.string.libre2_type_libre2plus
-    else -> R.string.libre2_type_libre2
+// The security generation does not tell the product: many Libre 2 Plus sensors use gen 1. The wear time does.
+private fun typeText(generation: Int, wearMinutes: Int): Int = when {
+    generation == 0                   -> R.string.libre2_type_libre1
+    wearMinutes > LIBRE2_WEAR_MINUTES -> R.string.libre2_type_libre2plus
+    else                              -> R.string.libre2_type_libre2
 }
+
+private const val LIBRE2_WEAR_MINUTES = 14 * 24 * 60
 
 private fun connectionText(state: Libre2ConnectionState): Int = when (state) {
     Libre2ConnectionState.IDLE           -> R.string.libre2_state_idle
@@ -343,7 +346,7 @@ private fun Libre2ScreenPreview() {
     MaterialTheme {
         Libre2Screen(
             state = Libre2UiState(
-                hasSensor = true, serial = "0M0123ABCD", generation = 2, phase = Libre2Phase.ACTIVE, streamingEnabled = true,
+                hasSensor = true, serial = "0M0123ABCD", generation = 2, wearMinutes = 15 * 24 * 60, phase = Libre2Phase.ACTIVE, streamingEnabled = true,
                 glucose = "112 mg/dl", bgLevel = Libre2BgLevel.IN_RANGE, trend = TrendArrow.FLAT, minutesAgo = 0, sensorStart = 0,
                 ageMinutes = 4 * 24 * 60L, remainingMinutes = 11 * 24 * 60L, connection = Libre2ConnectionState.STREAMING, lastPacketMinutesAgo = 0
             ),

@@ -246,6 +246,18 @@ class Libre2Manager(
         return Libre2Native.streamingUnlockPayload(current.uid, current.info, current.enableCode, count)
     }
 
+    override fun onPairingLost(sensor: Libre2Sensor) {
+        scope.launch {
+            mutex.withLock {
+                // No address means streaming is off. The next NFC scan pairs the sensor again.
+                synchronized(sensorLock) {
+                    _sensors.value.find { it.sameSensor(sensor.uid) }?.let { saveSensor(it.copy(address = null)) }
+                }
+                closeLink(sensor.serial)
+            }
+        }
+    }
+
     override fun onFrame(sensor: Libre2Sensor, frame: ByteArray, plaintext: Boolean) {
         scope.launch {
             mutex.withLock {

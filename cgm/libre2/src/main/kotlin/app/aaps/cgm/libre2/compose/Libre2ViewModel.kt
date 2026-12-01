@@ -43,6 +43,8 @@ data class Libre2UiState(
     val hasSensor: Boolean = false,
     val serial: String = "",
     val generation: Int = 0,
+    /** Full wear time read from the sensor. Libre 2 Plus lasts 15 days, Libre 2 lasts 14. */
+    val wearMinutes: Int = 0,
     val phase: Libre2Phase = Libre2Phase.NONE,
     val streamingEnabled: Boolean = false,
     /** Formatted value with units, null when there is no recent value. */
@@ -129,6 +131,7 @@ class Libre2ViewModel(
             hasSensor = true,
             serial = sensor.serial,
             generation = sensor.generation,
+            wearMinutes = sensor.wearMinutes,
             phase = phase,
             streamingEnabled = sensor.streamingEnabled,
             sensorStart = start,
