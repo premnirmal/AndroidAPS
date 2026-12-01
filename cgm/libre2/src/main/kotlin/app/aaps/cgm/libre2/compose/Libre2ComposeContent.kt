@@ -6,11 +6,6 @@ import android.nfc.Tag
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.health.connect.client.PermissionController
-import androidx.compose.runtime.rememberCoroutineScope
-import app.aaps.cgm.libre2.Libre2HealthConnect
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -57,13 +52,15 @@ class Libre2ComposeContent(
         onSettings: (() -> Unit)?
     ) {
         val viewModel: Libre2ViewModel = metroViewModel()
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        val states by viewModel.sensorStates.collectAsStateWithLifecycle()
+        val selectedSerial by viewModel.selectedSerial.collectAsStateWithLifecycle()
+        val scanning by viewModel.scanning.collectAsStateWithLifecycle()
         val historyTitle = stringResource(R.string.libre2_bg_history)
         val readings by viewModel.readings.collectAsStateWithLifecycle()
 
         var showHistory by remember { mutableStateOf(false) }
         var showScan by remember { mutableStateOf(false) }
-        var showRemoveConfirm by remember { mutableStateOf(false) }
+        var removeSerial by remember { mutableStateOf<String?>(null) }
         var result by remember { mutableStateOf<Libre2ScanOutcome?>(null) }
 
         BackHandler(enabled = showHistory) { showHistory = false }
@@ -102,45 +99,33 @@ class Libre2ComposeContent(
         // Asks to turn on Bluetooth and grant the permissions when needed.
         BlePreCheckHost(blePreCheck = blePreCheck)
 
-        var hcState by remember { mutableStateOf(Libre2HcState.UNAVAILABLE) }
-        suspend fun refreshHc() {
-            hcState = when {
-                !viewModel.healthConnect.isAvailable() -> Libre2HcState.UNAVAILABLE
-                viewModel.healthConnect.isGranted()    -> Libre2HcState.ON
-                else                                   -> Libre2HcState.NEEDS_PERMISSION
-            }
-        }
-        val hcScope = rememberCoroutineScope()
-        val hcLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { hcScope.launch { refreshHc() } }
-        LaunchedEffect(Unit) { refreshHc() }
-
         if (showHistory) {
             Libre2HistoryScreen(readings = readings, formatDate = viewModel::dateAndTime)
             return
         }
 
-        Libre2Screen(
-            state = state,
+        Libre2SensorPager(
+            states = states,
+            selectedSerial = selectedSerial,
+            onSelectSensor = viewModel::selectSensor,
             formatDate = viewModel::dateAndTime,
             onHistory = { showHistory = true },
             onScan = { showScan = true },
             onReconnect = viewModel::reconnect,
-            onRemove = { showRemoveConfirm = true },
-            healthConnect = hcState,
-            onGrantHealthConnect = { hcLauncher.launch(setOf(Libre2HealthConnect.WRITE_PERMISSION)) }
+            onRemove = { removeSerial = it }
         )
 
-        if (showScan) NfcScanDialog(scanning = state.scanning, onTag = viewModel::onTag, onDismiss = { showScan = false })
+        if (showScan) NfcScanDialog(scanning = scanning, onTag = viewModel::onTag, onDismiss = { showScan = false })
 
-        if (showRemoveConfirm) {
+        removeSerial?.let { serial ->
             OkCancelDialog(
                 title = stringResource(R.string.libre2_remove_sensor),
-                message = stringResource(R.string.libre2_remove_confirm),
+                message = stringResource(R.string.libre2_remove_confirm, serial),
                 onConfirm = {
-                    showRemoveConfirm = false
-                    viewModel.removeSensor()
+                    removeSerial = null
+                    viewModel.removeSensor(serial)
                 },
-                onDismiss = { showRemoveConfirm = false }
+                onDismiss = { removeSerial = null }
             )
         }
 

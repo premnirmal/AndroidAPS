@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,10 +22,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +43,64 @@ import app.aaps.cgm.libre2.ble.Libre2ConnectionState
 import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+
+@Composable
+fun Libre2SensorPager(
+    states: List<Libre2UiState>,
+    selectedSerial: String?,
+    onSelectSensor: (String) -> Unit,
+    formatDate: (Long) -> String,
+    onHistory: () -> Unit,
+    onScan: () -> Unit,
+    onReconnect: (String) -> Unit,
+    onRemove: (String) -> Unit
+) {
+    if (states.isEmpty()) {
+        Libre2Screen(
+            state = Libre2UiState(), formatDate = formatDate, onHistory = onHistory, onScan = onScan,
+            onReconnect = {}, onRemove = {}
+        )
+        return
+    }
+    val pagerState = rememberPagerState { states.size }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(selectedSerial, states.map { it.serial }) {
+        val index = states.indexOfFirst { it.serial == selectedSerial }
+        if (index >= 0) pagerState.scrollToPage(index)
+        else onSelectSensor(states[pagerState.currentPage.coerceIn(states.indices)].serial)
+    }
+    LaunchedEffect(pagerState, states.map { it.serial }) {
+        snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+            states.getOrNull(page)?.let { onSelectSensor(it.serial) }
+        }
+    }
+    Column {
+        if (states.size > 1) {
+            ScrollableTabRow(selectedTabIndex = pagerState.currentPage.coerceIn(states.indices)) {
+                states.forEachIndexed { index, state ->
+                    Tab(
+                        selected = pagerState.currentPage == index,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                        text = { Text(state.serial) }
+                    )
+                }
+            }
+        }
+        HorizontalPager(
+            state = pagerState,
+            key = { states[it].serial },
+            modifier = Modifier.weight(1f)
+        ) { page ->
+            val state = states[page]
+            Libre2Screen(
+                state = state, formatDate = formatDate, onHistory = onHistory, onScan = onScan,
+                onReconnect = { onReconnect(state.serial) }, onRemove = { onRemove(state.serial) }
+            )
+        }
+    }
+}
 
 /**
  * CGM screen modelled on the Trio CGM view: a large glucose header, then grouped rows for the
@@ -49,8 +114,6 @@ fun Libre2Screen(
     onScan: () -> Unit,
     onReconnect: () -> Unit,
     onRemove: () -> Unit,
-    healthConnect: Libre2HcState,
-    onGrantHealthConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -80,13 +143,6 @@ fun Libre2Screen(
                     if (state.connection == Libre2ConnectionState.STREAMING) AapsTheme.generalColors.bgInRange else null
                 )
                 state.lastPacketMinutesAgo?.let { InfoRow(stringResource(R.string.libre2_last_packet), minutesAgo(it)) }
-            }
-        }
-        Section(stringResource(R.string.libre2_health_connect_title)) {
-            when (healthConnect) {
-                Libre2HcState.UNAVAILABLE      -> Text(stringResource(R.string.libre2_health_connect_missing), modifier = Modifier.padding(vertical = AapsSpacing.large))
-                Libre2HcState.ON               -> Text(stringResource(R.string.libre2_health_connect_on), modifier = Modifier.padding(vertical = AapsSpacing.large))
-                Libre2HcState.NEEDS_PERMISSION -> TextButton(onClick = onGrantHealthConnect) { Text(stringResource(R.string.libre2_health_connect_export)) }
             }
         }
         Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
@@ -291,7 +347,7 @@ private fun Libre2ScreenPreview() {
                 glucose = "112 mg/dl", bgLevel = Libre2BgLevel.IN_RANGE, trend = TrendArrow.FLAT, minutesAgo = 0, sensorStart = 0,
                 ageMinutes = 4 * 24 * 60L, remainingMinutes = 11 * 24 * 60L, connection = Libre2ConnectionState.STREAMING, lastPacketMinutesAgo = 0
             ),
-            formatDate = { "01.01.2026 10:00" }, onHistory = {}, onScan = {}, onReconnect = {}, onRemove = {}, healthConnect = Libre2HcState.ON, onGrantHealthConnect = {}
+            formatDate = { "01.01.2026 10:00" }, onHistory = {}, onScan = {}, onReconnect = {}, onRemove = {}
         )
     }
 }

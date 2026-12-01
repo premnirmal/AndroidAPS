@@ -19,6 +19,20 @@ object Libre2Readings {
     /** Lowest and highest value the sensor reports, in mg/dL. */
     const val MIN_MGDL = 39
     const val MAX_MGDL = 501
+    /** The loop's doubled-value guard rejects gaps of 20 seconds or less. */
+    const val MIN_SPACING_MS = 20_000L
+
+    /** Keeps measured times unchanged and checks both sides, including backfilled values. */
+    fun spaced(readings: List<Libre2Reading>, storedTimes: List<Long>): List<Libre2Reading> {
+        val times = storedTimes.toMutableList()
+        return readings.sortedBy { it.timestamp }.filter { reading ->
+            if (times.any { abs(it - reading.timestamp) <= MIN_SPACING_MS }) false
+            else {
+                times += reading.timestamp
+                true
+            }
+        }
+    }
 
     /** When the time from the sensor start is further than this from now, we use now instead. */
     private const val MAX_CLOCK_DIFF = 15 * 60 * 1000L

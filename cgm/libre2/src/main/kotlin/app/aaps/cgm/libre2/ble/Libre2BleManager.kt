@@ -84,10 +84,11 @@ class Libre2BleManager(
         startScan()
     }
 
-    fun disconnect() = handler.post {
+    fun close() = handler.post {
         stopInternal()
         sensor = null
         _state.value = Libre2ConnectionState.IDLE
+        thread.quitSafely()
     }
 
     private fun stopInternal() {

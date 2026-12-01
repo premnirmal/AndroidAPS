@@ -8,7 +8,6 @@ import app.aaps.cgm.libre2.ble.Libre2ConnectionState
 import app.aaps.cgm.libre2.nativelib.Libre2Native
 import app.aaps.cgm.libre2.nativelib.Libre2Result
 import app.aaps.cgm.libre2.nfc.Libre2Nfc
-import app.aaps.cgm.libre2.nfc.NfcFailure
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.SourceSensor
 import app.aaps.core.data.ue.Sources
@@ -19,17 +18,20 @@ import app.aaps.core.interfaces.utils.DateUtil
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 /** Result of one NFC scan, for the UI. */
 sealed class Libre2ScanOutcome {
@@ -37,8 +39,14 @@ sealed class Libre2ScanOutcome {
     data class Failure(val reason: String) : Libre2ScanOutcome()
 }
 
+data class Libre2SensorStatus(
+    val reading: Libre2Reading? = null,
+    val connection: Libre2ConnectionState = Libre2ConnectionState.IDLE,
+    val lastFrameTime: Long = 0
+)
+
 /**
- * Owns the Libre 2 sensor: reads it over NFC, keeps the Bluetooth link and stores the values.
+ * Reads linked Libre sensors over NFC, keeps their Bluetooth links and stores their values.
  *
  * Values are only written to the database while [setActive] is true, that is while the plugin is
  * the selected BG source. The native algorithm state is saved after every result, because the
@@ -47,7 +55,7 @@ sealed class Libre2ScanOutcome {
 @SingleIn(AppScope::class)
 @Inject
 class Libre2Manager(
-    context: Context,
+    private val context: Context,
     private val aapsLogger: AAPSLogger,
     private val dateUtil: DateUtil,
     private val persistenceLayer: PersistenceLayer,
@@ -58,17 +66,16 @@ class Libre2Manager(
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val mutex = Mutex()
     private val nfc = Libre2Nfc(aapsLogger)
-    private val ble = Libre2BleManager(context.applicationContext, aapsLogger, this)
+    private data class Link(val ble: Libre2BleManager, val observer: Job)
+    private val links = mutableMapOf<String, Link>()
+    private val sensorLock = Any()
 
     // Lazy, so building the DI graph does not read the disk.
-    private val _sensor by lazy { MutableStateFlow(store.load()) }
-    val sensor: StateFlow<Libre2Sensor?> by lazy { _sensor.asStateFlow() }
+    private val _sensors by lazy { MutableStateFlow(store.loadAll()) }
+    val sensors: StateFlow<List<Libre2Sensor>> by lazy { _sensors.asStateFlow() }
 
-    private val _lastReading = MutableStateFlow<Libre2Reading?>(null)
-    val lastReading: StateFlow<Libre2Reading?> = _lastReading.asStateFlow()
-
-    val connectionState: StateFlow<Libre2ConnectionState> = ble.state
-    val lastFrameTime: StateFlow<Long> = ble.lastFrameTime
+    private val _statuses = MutableStateFlow<Map<String, Libre2SensorStatus>>(emptyMap())
+    val statuses: StateFlow<Map<String, Libre2SensorStatus>> = _statuses.asStateFlow()
 
     @Volatile private var active = false
 
@@ -88,27 +95,77 @@ class Libre2Manager(
     /** Called by the plugin. When active, values go to the database and Bluetooth runs. */
     fun setActive(value: Boolean) {
         active = value
-        if (value) startBle() else ble.disconnect()
+        scope.launch {
+            mutex.withLock {
+                if (active) startBle() else {
+                    links.keys.toList().forEach(::closeLink)
+                }
+            }
+        }
     }
 
-    fun reconnect() {
-        if (active) startBle()
+    fun reconnect(serial: String) {
+        scope.launch {
+            mutex.withLock {
+                if (!active) return@withLock
+                startBle()
+                _sensors.value.find { it.serial == serial }?.let { links[serial]?.ble?.connect(it) }
+            }
+        }
     }
 
     private fun startBle() {
-        val current = _sensor.value
-        if (current != null && current.streamingEnabled && current.sensorState in 1..3) ble.connect(current)
-        else ble.disconnect()
+        _sensors.value.forEach { sensor ->
+            if (sensor.streamingEnabled && sensor.sensorState in 1..3) {
+                if (sensor.serial !in links) {
+                    val ble = Libre2BleManager(context.applicationContext, aapsLogger, this)
+                    val observer = scope.launch {
+                        combine(ble.state, ble.lastFrameTime) { state, time -> state to time }.collect { (state, time) ->
+                            _statuses.update { statuses ->
+                                statuses + (sensor.serial to (statuses[sensor.serial] ?: Libre2SensorStatus()).copy(connection = state, lastFrameTime = time))
+                            }
+                        }
+                    }
+                    links[sensor.serial] = Link(ble, observer)
+                    ble.connect(sensor)
+                }
+            } else {
+                closeLink(sensor.serial)
+            }
+        }
     }
 
-    /** Forgets the sensor and its algorithm state. A new NFC scan is needed after this. */
-    fun removeSensor() {
-        ble.disconnect()
+    private fun closeLink(serial: String) {
+        links.remove(serial)?.let {
+            it.observer.cancel()
+            it.ble.close()
+        }
+        _statuses.update { statuses ->
+            statuses[serial]?.let { statuses + (serial to it.copy(connection = Libre2ConnectionState.IDLE)) } ?: statuses
+        }
+    }
+
+    private fun saveSensor(sensor: Libre2Sensor) = synchronized(sensorLock) {
+        val current = _sensors.value.find { it.sameSensor(sensor.uid) }
+        val updated = if (current != null && current.enableCode == sensor.enableCode && current.address == sensor.address)
+            sensor.copy(unlockCount = maxOf(current.unlockCount, sensor.unlockCount))
+        else sensor
+        store.save(updated)
+        _sensors.value = if (current == null) _sensors.value + updated
+        else _sensors.value.map { if (it.sameSensor(updated.uid)) updated else it }
+    }
+
+    /** Forgets only this sensor and its algorithm state. Other links keep running. */
+    fun removeSensor(serial: String) {
         scope.launch {
             mutex.withLock {
-                store.clear()
-                _sensor.value = null
-                _lastReading.value = null
+                synchronized(sensorLock) {
+                    val sensor = _sensors.value.find { it.serial == serial } ?: return@synchronized
+                    store.remove(sensor)
+                    _sensors.value = _sensors.value.filterNot { it.sameSensor(sensor.uid) }
+                }
+                closeLink(serial)
+                _statuses.update { it - serial }
             }
         }
     }
@@ -117,106 +174,131 @@ class Libre2Manager(
 
     /** Reads the sensor in [tag]. Blocks; call from a background thread while the tag is near. */
     suspend fun scan(tag: Tag): Libre2ScanOutcome = withContext(Dispatchers.IO) {
-        val now = dateUtil.now()
-        val scan = try {
-            val known = _sensor.value
-            val needsStreaming = known == null || !known.sameSensor(tag.id) || !known.streamingEnabled
-            nfc.scan(tag, enableStreaming = needsStreaming, nowMillis = now)
-        } catch (e: NfcFailure) {
-            return@withContext Libre2ScanOutcome.Failure(e.message ?: "NFC")
-        } catch (e: IOException) {
-            return@withContext Libre2ScanOutcome.Failure(e.message ?: "NFC")
-        }
-
         mutex.withLock {
-            val old = _sensor.value
-            val sameSensor = old != null && old.sameSensor(scan.uid)
-            if (!sameSensor) store.clear()
-            val streaming = scan.streaming
-            var updated = Libre2Sensor(
-                uid = scan.uid,
-                info = scan.info,
-                generation = scan.generation,
-                serial = scan.serial,
-                start = if (sameSensor) old.start else 0,
-                warmupMinutes = scan.warmupMinutes,
-                wearMinutes = scan.wearMinutes,
-                address = streaming?.address ?: old?.takeIf { sameSensor }?.address,
-                enableCode = streaming?.enableCode ?: old?.takeIf { sameSensor }?.enableCode ?: 0,
-                unlockCount = if (sameSensor && streaming == null) old.unlockCount else 0,
-                provisioning = streaming?.provisioning ?: old?.takeIf { sameSensor }?.provisioning,
-                sensorState = scan.sensorState
-            )
-
-            var result = Libre2Result.parse(Libre2Native.processScan(scan.info, scan.fram, store.loadState(), Libre2Native.algorithmNow(now), updated.start.toInt()))
-            if (result != null && result.status == 1) {
-                // First scan of this sensor: the algorithm only made its start state. Run again with it.
-                store.saveState(result.state)
-                updated = updated.copy(start = result.start)
-                result = Libre2Result.parse(Libre2Native.processScan(scan.info, scan.fram, result.state, Libre2Native.algorithmNow(now), result.start.toInt()))
+            try {
+                scanSensor(tag)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aapsLogger.error(LTag.BGSOURCE, "Libre2: scan failed", e)
+                Libre2ScanOutcome.Failure(e.message ?: "NFC")
             }
-            if (result != null) {
-                store.saveState(result.state)
-                if (result.start > 0) updated = updated.copy(start = result.start)
-            }
-            store.save(updated)
-            _sensor.value = updated
-
-            val readings = result?.let { Libre2Readings.from(it, now, withHistory = true) } ?: emptyList()
-            // The database skips a record with the same time, so it is safe to pass this on every scan
-            val insertionTime = updated.start.takeIf { it > 0 }?.let { Libre2Readings.startMillis(it) }
-            storeReadings(readings, insertionTime)
-            aapsLogger.debug(LTag.BGSOURCE, "Libre2: scan ${updated.serial} state=${updated.sensorState} readings=${readings.size}")
-
-            if (active) startBle()
-            Libre2ScanOutcome.Success(updated.serial, scan.activated, streaming != null, readings.size)
         }
+    }
+
+    private suspend fun scanSensor(tag: Tag): Libre2ScanOutcome {
+        val now = dateUtil.now()
+        val known = _sensors.value.find { it.sameSensor(tag.id) }
+        val scan = nfc.scan(tag, enableStreaming = known == null || !known.streamingEnabled, nowMillis = now)
+
+        val old = _sensors.value.find { it.sameSensor(scan.uid) }
+        val streaming = scan.streaming
+        var updated = Libre2Sensor(
+            uid = scan.uid,
+            info = scan.info,
+            generation = scan.generation,
+            serial = scan.serial,
+            start = old?.start ?: 0,
+            warmupMinutes = scan.warmupMinutes,
+            wearMinutes = scan.wearMinutes,
+            address = streaming?.address ?: old?.address,
+            enableCode = streaming?.enableCode ?: old?.enableCode ?: 0,
+            unlockCount = if (streaming == null) old?.unlockCount ?: 0 else 0,
+            provisioning = streaming?.provisioning ?: old?.provisioning,
+            sensorState = scan.sensorState
+        )
+
+        var result = Libre2Result.parse(Libre2Native.processScan(scan.info, scan.fram, store.loadState(updated), Libre2Native.algorithmNow(now), updated.start.toInt()))
+        if (result != null && result.status == 1) {
+            // First scan of this sensor: the algorithm only made its start state. Run again with it.
+            store.saveState(updated, result.state)
+            updated = updated.copy(start = result.start)
+            result = Libre2Result.parse(Libre2Native.processScan(scan.info, scan.fram, result.state, Libre2Native.algorithmNow(now), result.start.toInt()))
+        }
+        if (result != null) {
+            store.saveState(updated, result.state)
+            if (result.start > 0) updated = updated.copy(start = result.start)
+        }
+        saveSensor(updated)
+
+        val readings = result?.let { Libre2Readings.from(it, now, withHistory = true) } ?: emptyList()
+        if (streaming != null) closeLink(updated.serial)
+        if (active) startBle()
+
+        val insertionTime = updated.start.takeIf { it > 0 }?.let { Libre2Readings.startMillis(it) }
+        val saved = storeReadings(updated, readings, insertionTime)
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2: scan ${updated.serial} state=${updated.sensorState} readings=${readings.size}")
+
+        return Libre2ScanOutcome.Success(updated.serial, scan.activated, streaming != null, saved)
     }
 
     // ---- Bluetooth ----
 
-    override fun gen1UnlockPayload(sensor: Libre2Sensor): ByteArray? {
+    override fun gen1UnlockPayload(sensor: Libre2Sensor): ByteArray? = synchronized(sensorLock) {
         // Runs on the Bluetooth thread. The count must be saved before it is used.
-        val current = _sensor.value?.takeIf { it.sameSensor(sensor.uid) } ?: return null
+        if (!active) return null
+        val current = _sensors.value.find { it.sameSensor(sensor.uid) } ?: return null
         val count = current.unlockCount + 1
         val next = current.copy(unlockCount = count)
-        store.save(next)
-        _sensor.value = next
+        saveSensor(next)
         return Libre2Native.streamingUnlockPayload(current.uid, current.info, current.enableCode, count)
     }
 
     override fun onFrame(sensor: Libre2Sensor, frame: ByteArray, plaintext: Boolean) {
         scope.launch {
             mutex.withLock {
-                val current = _sensor.value?.takeIf { it.sameSensor(sensor.uid) } ?: return@withLock
+                if (!active) return@withLock
+                val current = _sensors.value.find { it.sameSensor(sensor.uid) } ?: return@withLock
                 val now = dateUtil.now()
                 val result = Libre2Result.parse(
-                    Libre2Native.processStream(current.uid, current.info, frame, store.loadState(), Libre2Native.algorithmNow(now), plaintext)
+                    Libre2Native.processStream(current.uid, current.info, frame, store.loadState(current), Libre2Native.algorithmNow(now), plaintext)
                 ) ?: return@withLock
-                store.saveState(result.state)
-                if (result.start > 0 && result.start != current.start) {
-                    val next = current.copy(start = result.start)
-                    store.save(next)
-                    _sensor.value = next
+                store.saveState(current, result.state)
+                val next = current.copy(
+                    start = result.start.takeIf { it > 0 } ?: current.start,
+                    sensorState = if (result.hasGlucose && current.sensorState in 1..2) 3 else current.sensorState
+                )
+                if (next != current) {
+                    saveSensor(next)
                 }
-                storeReadings(Libre2Readings.from(result, now, withHistory = false), null)
+                storeReadings(next, Libre2Readings.from(result, now, withHistory = false), null)
             }
         }
     }
 
     // ---- database ----
 
-    private suspend fun storeReadings(readings: List<Libre2Reading>, sensorInsertionTime: Long?) {
-        readings.lastOrNull()?.let { last -> if ((_lastReading.value?.timestamp ?: 0) <= last.timestamp) _lastReading.value = last }
-        if (!active || (readings.isEmpty() && sensorInsertionTime == null)) return
-        val values = readings.map {
-            GV(timestamp = it.timestamp, raw = null, value = it.mgdl.toDouble(), trendArrow = it.trend, noise = null, sourceSensor = SourceSensor.LIBRE_2)
+    private suspend fun storeReadings(sensor: Libre2Sensor, readings: List<Libre2Reading>, sensorInsertionTime: Long?): Int {
+        readings.lastOrNull()?.let { last ->
+            _statuses.update { statuses ->
+                val status = statuses[sensor.serial] ?: Libre2SensorStatus()
+                if ((status.reading?.timestamp ?: 0) <= last.timestamp) statuses + (sensor.serial to status.copy(reading = last)) else statuses
+            }
         }
+        if (!active || (readings.isEmpty() && sensorInsertionTime == null)) return 0
         try {
+            val existing = if (readings.isEmpty()) emptyList() else persistenceLayer.getBgReadingsDataFromTimeToTime(
+                readings.minOf { it.timestamp } - Libre2Readings.MIN_SPACING_MS,
+                readings.maxOf { it.timestamp } + Libre2Readings.MIN_SPACING_MS,
+                true
+            )
+            val spaced = Libre2Readings.spaced(readings, existing.map { it.timestamp })
+            if (spaced.size != readings.size)
+                aapsLogger.debug(LTag.BGSOURCE, "Libre2: ${sensor.serial} skipped ${readings.size - spaced.size} duplicate or closely spaced values")
+            val values = spaced.map {
+                GV(
+                    timestamp = it.timestamp, raw = null, value = it.mgdl.toDouble(), trendArrow = it.trend,
+                    noise = null, sourceSensor = SourceSensor.LIBRE_2
+                )
+            }
             persistenceLayer.insertCgmSourceData(Sources.BG, values, emptyList(), sensorInsertionTime)
+            healthConnect.write(spaced)
+            return spaced.size
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             aapsLogger.error(LTag.BGSOURCE, "Libre2: saving values failed", e)
+            throw e
         }
-        healthConnect.write(readings)
     }
 }

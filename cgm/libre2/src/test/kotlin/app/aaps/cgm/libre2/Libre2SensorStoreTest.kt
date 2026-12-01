@@ -30,19 +30,76 @@ class Libre2SensorStoreTest {
         )
         store().save(sensor)
 
-        assertThat(store().load()).isEqualTo(sensor)
+        assertThat(store().loadAll()).containsExactly(sensor)
     }
 
     @Test
-    fun clearRemovesSensorAndState() {
+    fun savingTheSameSensorAgainUpdatesItWithoutAddingADuplicate() {
+        val sensor = Libre2Sensor(
+            uid = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8),
+            info = ByteArray(6),
+            generation = 1,
+            serial = "SENSOR1",
+            sensorState = 2
+        )
         val store = store()
-        store.save(Libre2Sensor(uid = ByteArray(8), info = ByteArray(6), generation = 1, serial = "X"))
-        store.saveState(byteArrayOf(1, 2, 3))
-        assertThat(store.loadState()).isEqualTo(byteArrayOf(1, 2, 3))
+        store.save(sensor)
+        store.saveState(sensor, byteArrayOf(1, 2, 3))
+        val scannedAgain = sensor.copy(
+            uid = sensor.uid.copyOf(),
+            info = sensor.info.copyOf(),
+            sensorState = 3,
+            address = "FF:0B:0A:03:02:01"
+        )
 
-        store.clear()
+        assertThat(sensor.sameSensor(scannedAgain.uid)).isTrue()
+        store.save(scannedAgain)
 
-        assertThat(store.load()).isNull()
-        assertThat(store.loadState()).isNull()
+        assertThat(store().loadAll()).containsExactly(scannedAgain)
+        assertThat(store().loadState(scannedAgain)).isEqualTo(byteArrayOf(1, 2, 3))
+    }
+
+    @Test
+    fun removingOneSensorKeepsTheOtherSensorAndItsState() {
+        val store = store()
+        val first = Libre2Sensor(uid = ByteArray(8), info = ByteArray(6), generation = 1, serial = "X", unlockCount = 4)
+        val second = first.copy(uid = ByteArray(8) { 1 }, serial = "Y", unlockCount = 10)
+        store.save(first)
+        store.save(second)
+        store.saveState(first, byteArrayOf(1, 2, 3))
+        store.saveState(second, byteArrayOf(4, 5, 6))
+
+        val reloaded = store()
+        assertThat(reloaded.loadAll()).containsExactly(first, second)
+        assertThat(reloaded.loadState(first)).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(reloaded.loadState(second)).isEqualTo(byteArrayOf(4, 5, 6))
+        reloaded.save(first.copy(unlockCount = 5))
+        assertThat(store.loadAll()).containsExactly(first.copy(unlockCount = 5), second)
+        reloaded.remove(first)
+
+        assertThat(store.loadAll()).containsExactly(second)
+        assertThat(store.loadState(first)).isNull()
+        assertThat(store.loadState(second)).isEqualTo(byteArrayOf(4, 5, 6))
+    }
+
+    @Test
+    fun migratesTheExistingSensorAndStateWithoutLosingAnotherSensor() {
+        val first = Libre2Sensor(uid = ByteArray(8), info = ByteArray(6), generation = 1, serial = "X", unlockCount = 7)
+        val second = first.copy(uid = ByteArray(8) { 1 }, serial = "Y")
+        val store = store()
+        store.save(first)
+        store.saveState(first, byteArrayOf(1, 2, 3))
+        val files = File(dir, "libre2")
+        assertThat(File(files, "0000000000000000.properties").renameTo(File(files, "sensor.properties"))).isTrue()
+        assertThat(File(files, "0000000000000000.bin").renameTo(File(files, "state.bin"))).isTrue()
+        store.save(second)
+        store.saveState(second, byteArrayOf(4, 5, 6))
+
+        assertThat(store.loadAll()).containsExactly(first, second)
+        assertThat(store.loadState(first)).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(store.loadState(second)).isEqualTo(byteArrayOf(4, 5, 6))
+        assertThat(File(files, "sensor.properties").exists()).isFalse()
+        assertThat(File(files, "state.bin").exists()).isFalse()
+        assertThat(store().loadAll()).containsExactly(first, second)
     }
 }
