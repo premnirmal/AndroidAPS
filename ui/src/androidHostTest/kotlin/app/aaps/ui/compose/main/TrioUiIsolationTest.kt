@@ -49,9 +49,8 @@ class TrioUiIsolationTest {
     @Test
     fun `Trio version info opens from the top bar instead of a preference row`() {
         val preferences = File(root, "ui/src/commonMain/kotlin/app/aaps/ui/compose/preferences/AllPreferencesScreen.kt").readText()
-        val aboutEntry = preferences.substringAfter("if (!trioMode) {").substringBefore("if (showTopBar)")
-        assertThat(aboutEntry).contains("onAboutClick?.let")
-        assertThat(aboutEntry).contains("CoreUiStrings.nav_about")
+        assertThat(preferences).doesNotContain("onAboutClick")
+        assertThat(preferences).doesNotContain("CoreUiStrings.nav_about")
 
         val trioGraph = File(root, "appshell/src/commonMain/kotlin/app/aaps/appshell/navigation/TrioNavGraph.kt").readText()
         val settingsRoute = trioGraph.substringAfter("composable(AppRoute.TrioSettings.route)").substringBefore("@Composable")
