@@ -189,7 +189,9 @@ class Libre2Manager(
     private suspend fun scanSensor(tag: Tag): Libre2ScanOutcome {
         val now = dateUtil.now()
         val known = _sensors.value.find { it.sameSensor(tag.id) }
-        val scan = nfc.scan(tag, enableStreaming = known == null || !known.streamingEnabled, nowMillis = now)
+        // A sensor that is not streaming may have lost its pairing (for example another phone scanned it), so pair again.
+        val notStreaming = known != null && _statuses.value[known.serial]?.connection != Libre2ConnectionState.STREAMING
+        val scan = nfc.scan(tag, enableStreaming = known == null || !known.streamingEnabled || notStreaming, nowMillis = now)
 
         val old = _sensors.value.find { it.sameSensor(scan.uid) }
         val streaming = scan.streaming

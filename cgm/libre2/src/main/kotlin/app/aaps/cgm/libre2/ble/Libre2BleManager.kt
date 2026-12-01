@@ -80,7 +80,7 @@ class Libre2BleManager(
     fun connect(newSensor: Libre2Sensor) = handler.post {
         stopInternal()
         sensor = newSensor
-        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: connect ${newSensor.serial} ${newSensor.address}")
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: connect ${newSensor.serial} ${newSensor.address} gen=${newSensor.generation} provisioning=${newSensor.provisioning?.size} unlockCount=${newSensor.unlockCount}")
         startScan()
     }
 
@@ -142,6 +142,7 @@ class Libre2BleManager(
 
     /** No advert seen: try a direct background connect to the known address. */
     private val scanTimeout = Runnable {
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: no advert, background connect")
         stopScan()
         val address = sensor?.address
         val device = address?.let { runCatching { bluetoothManager?.adapter?.getRemoteDevice(it) }.getOrNull() }
@@ -153,6 +154,7 @@ class Libre2BleManager(
             handler.post {
                 if (!scanning || !matches(result)) return@post
                 stopScan()
+                aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: advert seen, direct connect")
                 connectGatt(result.device, autoConnect = false)
             }
         }
@@ -211,7 +213,8 @@ class Libre2BleManager(
                     runCatching { g.close() }
                     gatt = null
                     phase = Phase.NONE
-                    retryLater(RECONNECT_DELAY)
+                    // The sensor advertises only for a short time, so connect again at once.
+                    retryLater(0)
                 }
             }
         }
