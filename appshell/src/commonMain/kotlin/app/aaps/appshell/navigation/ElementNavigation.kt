@@ -65,7 +65,7 @@ class ElementNavigator(
                 openPlugin(plugin, navController, activePlugin)
             }
 
-            is NavigationRequest.PluginCategory    -> guarded(ElementType.CONFIGURATION.protection) {
+            is NavigationRequest.PluginCategory    -> guarded(ElementType.SETTINGS.protection) {
                 navController.navigate(AppRoute.PluginCategory.createRoute(request.type.ordinal))
             }
 
@@ -73,7 +73,7 @@ class ElementNavigator(
                 navController.navigate(AppRoute.PluginPreferences.createRoute(request.pluginKey))
             }
 
-            NavigationRequest.SetupWizard -> guarded(ElementType.CONFIGURATION.protection) {
+            NavigationRequest.SetupWizard -> guarded(ElementType.SETUP_WIZARD.protection) {
                 navController.navigate(AppRoute.SetupWizard.route)
             }
 

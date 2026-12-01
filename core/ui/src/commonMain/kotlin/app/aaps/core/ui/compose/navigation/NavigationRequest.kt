@@ -8,10 +8,16 @@ sealed class NavigationRequest {
     data class Element(val type: ElementType) : NavigationRequest()
     data class QuickWizard(val guid: String) : NavigationRequest()
     data class Plugin(val className: String) : NavigationRequest()
-    data class PluginCategory(val type: PluginType) : NavigationRequest()
     data class PluginPreferences(val pluginKey: String) : NavigationRequest()
     data object SetupWizard : NavigationRequest()
     data object TrioStatistics : NavigationRequest()
+
+    /**
+     * The screen where the plugins of one category are switched on and off. It asks for the settings
+     * password, because switching a plugin is a settings change. The Configuration list before it
+     * does not ask: it only shows what is active and opens plugin screens.
+     */
+    data class PluginCategory(val type: PluginType) : NavigationRequest()
 }
 
 /**
