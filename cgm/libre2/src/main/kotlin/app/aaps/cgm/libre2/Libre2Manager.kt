@@ -72,9 +72,6 @@ class Libre2Manager(
     private val links = mutableMapOf<String, Link>()
     private val sensorLock = Any()
 
-    /** Time of the last value stored per sensor serial. Only used under [mutex]. */
-    private val lastStored = mutableMapOf<String, Long>()
-
     /** Bad value tracking per sensor serial. Only used under [mutex]. */
     private val signalChecks = mutableMapOf<String, Libre2SignalCheck>()
 
@@ -173,7 +170,6 @@ class Libre2Manager(
                     _sensors.value = _sensors.value.filterNot { it.sameSensor(sensor.uid) }
                 }
                 closeLink(serial)
-                lastStored -= serial
                 signalChecks -= serial
                 _statuses.update { it - serial }
             }
@@ -287,7 +283,7 @@ class Libre2Manager(
                     saveSensor(next)
                 }
                 updateReadingError(next, result, fromScan = false)
-                storeReadings(next, Libre2Readings.from(result, now, withHistory = false), null, streamed = true)
+                storeReadings(next, Libre2Readings.from(result, now, withHistory = false), null)
             }
         }
     }
@@ -302,17 +298,14 @@ class Libre2Manager(
 
     // ---- database ----
 
-    /** Stores [allReadings]. When [streamed], only values due by [Libre2Readings.dueForStore] go to the database; the screen still gets every value. */
-    private suspend fun storeReadings(sensor: Libre2Sensor, allReadings: List<Libre2Reading>, sensorInsertionTime: Long?, streamed: Boolean = false): Int {
-        allReadings.lastOrNull()?.let { last ->
+    private suspend fun storeReadings(sensor: Libre2Sensor, readings: List<Libre2Reading>, sensorInsertionTime: Long?): Int {
+        readings.lastOrNull()?.let { last ->
             _statuses.update { statuses ->
                 val status = statuses[sensor.serial] ?: Libre2SensorStatus()
                 if ((status.reading?.timestamp ?: 0) <= last.timestamp) statuses + (sensor.serial to status.copy(reading = last)) else statuses
             }
         }
-        if (!active) return 0
-        val readings = if (streamed) allReadings.filter { Libre2Readings.dueForStore(it.timestamp, lastStored[sensor.serial]) } else allReadings
-        if (readings.isEmpty() && sensorInsertionTime == null) return 0
+        if (!active || (readings.isEmpty() && sensorInsertionTime == null)) return 0
         try {
             val existing = if (readings.isEmpty()) emptyList() else persistenceLayer.getBgReadingsDataFromTimeToTime(
                 readings.minOf { it.timestamp } - Libre2Readings.MIN_SPACING_MS,
@@ -330,9 +323,6 @@ class Libre2Manager(
             }
             persistenceLayer.insertCgmSourceData(Sources.BG, values, emptyList(), sensorInsertionTime)
             healthConnect.write(spaced)
-            spaced.maxOfOrNull { it.timestamp }?.let { newest ->
-                lastStored[sensor.serial] = maxOf(newest, lastStored[sensor.serial] ?: newest)
-            }
             return spaced.size
         } catch (e: CancellationException) {
             throw e
