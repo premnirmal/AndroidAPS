@@ -34,6 +34,9 @@ interface Libre2BleListener {
 
     /** A full 46 byte frame. [plaintext] is true when it is already decrypted (gen 2). */
     fun onFrame(sensor: Libre2Sensor, frame: ByteArray, plaintext: Boolean)
+
+    /** The sensor hung up (status 19) right after data was switched on and before any frame. Its pairing is probably lost. */
+    fun onPairingLost(sensor: Libre2Sensor)
 }
 
 /**
@@ -68,6 +71,9 @@ class Libre2BleManager(
     private var phase = Phase.NONE
     private var session = 0
     private var retries = 0
+    /** Juggluco's `justenablednotification`: set when data is switched on, cleared by the first data notification. Kept across reconnects. */
+    private var justEnabledData = false
+    private var unlockFailures = 0
 
     private val frame = ByteArray(FRAME_BYTES)
     private var have20 = false
@@ -79,15 +85,18 @@ class Libre2BleManager(
     /** Starts (or restarts) the link to [newSensor]. */
     fun connect(newSensor: Libre2Sensor) = handler.post {
         stopInternal()
+        unlockFailures = 0
+        justEnabledData = false
         sensor = newSensor
-        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: connect ${newSensor.serial} ${newSensor.address}")
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: connect ${newSensor.serial} ${newSensor.address} gen=${newSensor.generation} provisioning=${newSensor.provisioning?.size} unlockCount=${newSensor.unlockCount}")
         startScan()
     }
 
-    fun disconnect() = handler.post {
+    fun close() = handler.post {
         stopInternal()
         sensor = null
         _state.value = Libre2ConnectionState.IDLE
+        thread.quitSafely()
     }
 
     private fun stopInternal() {
@@ -115,7 +124,7 @@ class Libre2BleManager(
         val scanner = bluetoothManager?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
         if (scanner == null) {
             aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: Bluetooth is off")
-            retryLater(RECONNECT_DELAY)
+            retryLater(BLUETOOTH_OFF_RETRY_DELAY)
             return
         }
         val filters = mutableListOf(ScanFilter.Builder().setDeviceName(DEVICE_PREFIX + target.serial).build())
@@ -141,6 +150,7 @@ class Libre2BleManager(
 
     /** No advert seen: try a direct background connect to the known address. */
     private val scanTimeout = Runnable {
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: no advert, background connect")
         stopScan()
         val address = sensor?.address
         val device = address?.let { runCatching { bluetoothManager?.adapter?.getRemoteDevice(it) }.getOrNull() }
@@ -152,6 +162,7 @@ class Libre2BleManager(
             handler.post {
                 if (!scanning || !matches(result)) return@post
                 stopScan()
+                aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: advert seen, direct connect")
                 connectGatt(result.device, autoConnect = false)
             }
         }
@@ -206,11 +217,21 @@ class Libre2BleManager(
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
                     if (!g.discoverServices()) dropConnection("discoverServices")
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    val pairingLost = unlockFailures >= UNLOCK_FAILURE_LIMIT || status == STATUS_REMOTE_TERMINATED && justEnabledData
                     closeSession()
                     runCatching { g.close() }
                     gatt = null
                     phase = Phase.NONE
-                    retryLater(RECONNECT_DELAY)
+                    handler.removeCallbacks(watchdog)
+                    if (pairingLost) {
+                        justEnabledData = false
+                        // Same as Juggluco resetbluetooth: stop and wait for an NFC scan to pair again.
+                        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: pairing lost (unlock failures=$unlockFailures, status=$status)")
+                        sensor?.let { listener.onPairingLost(it) }
+                        return@post
+                    }
+                    // The sensor advertises only for a short time, so connect again at once.
+                    retryLater(0)
                 }
             }
         }
@@ -261,6 +282,9 @@ class Libre2BleManager(
                         phase = Phase.STREAMING
                         _state.value = Libre2ConnectionState.STREAMING
                         aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: streaming")
+                        // Setup needs quick round trips. After it, only one small frame comes each minute.
+                        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
+                        armWatchdog()
                     }
 
                     else                    -> Unit
@@ -271,7 +295,12 @@ class Libre2BleManager(
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             handler.post {
                 if (g != gatt || phase != Phase.GEN1_UNLOCK) return@post
-                if (status != BluetoothGatt.GATT_SUCCESS) return@post dropConnection("unlock write status=$status")
+                // Same rule as Juggluco: two failed unlocks in a row mean the sensor no longer accepts our pairing.
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    unlockFailures++
+                    return@post dropConnection("unlock write status=$status, failures=$unlockFailures")
+                }
+                unlockFailures = 0
                 enableData(g)
             }
         }
@@ -333,6 +362,7 @@ class Libre2BleManager(
     private fun enableData(g: BluetoothGatt) {
         val data = g.getService(SERVICE)?.getCharacteristic(DATA) ?: return dropConnection("data lost")
         phase = Phase.NOTIFY_DATA
+        justEnabledData = true
         retries = 0
         tryEnableData(g, data)
     }
@@ -344,6 +374,7 @@ class Libre2BleManager(
     }
 
     private fun onDataPart(value: ByteArray) {
+        justEnabledData = false
         when (value.size) {
             20 -> {
                 value.copyInto(frame, 0)
@@ -376,11 +407,29 @@ class Libre2BleManager(
             return
         }
         _lastFrameTime.value = System.currentTimeMillis()
+        armWatchdog()
         try {
             listener.onFrame(target, plain, gen2)
         } catch (e: Exception) {
             aapsLogger.error(LTag.BGSOURCE, "Libre2 BLE: frame handling failed", e)
         }
+    }
+
+    private fun armWatchdog() {
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(watchdog, WATCHDOG_TIMEOUT)
+    }
+
+    /** The sensor sends a frame every minute. A link that stays silent is dead, even if Android did not report it. */
+    private val watchdog = Runnable {
+        val g = gatt ?: return@Runnable
+        aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: no frame for ${WATCHDOG_TIMEOUT / 1000} s, reconnect")
+        closeSession()
+        runCatching { g.disconnect() }
+        runCatching { g.close() }
+        gatt = null
+        phase = Phase.NONE
+        retryLater(0)
     }
 
     private fun closeSession() {
@@ -438,6 +487,10 @@ class Libre2BleManager(
         private const val WRITE_RETRIES = 5
         private const val WRITE_RETRY_DELAY = 100L
         private const val RECONNECT_DELAY = 5_000L
+        private const val BLUETOOTH_OFF_RETRY_DELAY = 60_000L
         private const val SCAN_TIMEOUT = 60_000L
+        private const val WATCHDOG_TIMEOUT = 180_000L
+        private const val STATUS_REMOTE_TERMINATED = 19
+        private const val UNLOCK_FAILURE_LIMIT = 2
     }
 }

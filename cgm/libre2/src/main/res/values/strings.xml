@@ -8,14 +8,10 @@
     <string name="libre2_only_one_app">Only one app can connect to the sensor. Stop the Libre app, xDrip+ or Juggluco for this sensor before you scan it.</string>
 
     <string name="libre2_scan">Scan sensor</string>
-    <string name="libre2_health_connect_title">Health connect</string>
-    <string name="libre2_health_connect_export">Export to Health Connect</string>
-    <string name="libre2_health_connect_on">Glucose values are sent to Health Connect.</string>
-    <string name="libre2_health_connect_missing">Health Connect is not available on this phone.</string>
     <string name="libre2_section_values">Glucose values</string>
     <string name="libre2_reconnect">Reconnect</string>
     <string name="libre2_remove_sensor">Remove sensor</string>
-    <string name="libre2_remove_confirm">AAPS will forget this sensor and stop reading it. You must scan a sensor again to get values.</string>
+    <string name="libre2_remove_confirm" comment="%1$s=serial number of the sensor to remove.">AAPS will forget sensor %1$s and stop reading it. Other linked sensors will stay connected.</string>
 
     <string name="libre2_scan_title">Scan sensor</string>
     <string name="libre2_scan_hold">Hold the top of the phone against the sensor until it vibrates.</string>

@@ -4,7 +4,6 @@ import android.nfc.Tag
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.aaps.cgm.libre2.Libre2HealthConnect
 import app.aaps.cgm.libre2.Libre2Manager
 import app.aaps.cgm.libre2.Libre2Readings
 import app.aaps.cgm.libre2.Libre2ScanOutcome
@@ -31,15 +30,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Sensor life phase shown in the UI. */
 enum class Libre2Phase { NONE, NOT_STARTED, WARMING_UP, ACTIVE, ENDED, FAILED }
-
-/** Health Connect export: no Health Connect on the phone, waiting for the user's permission, or on. */
-enum class Libre2HcState { UNAVAILABLE, NEEDS_PERMISSION, ON }
 
 /** Glucose compared to the user's low and high marks. */
 enum class Libre2BgLevel { NONE, LOW, IN_RANGE, HIGH }
@@ -48,6 +43,8 @@ data class Libre2UiState(
     val hasSensor: Boolean = false,
     val serial: String = "",
     val generation: Int = 0,
+    /** Full wear time read from the sensor. Libre 2 Plus lasts 15 days, Libre 2 lasts 14. */
+    val wearMinutes: Int = 0,
     val phase: Libre2Phase = Libre2Phase.NONE,
     val streamingEnabled: Boolean = false,
     /** Formatted value with units, null when there is no recent value. */
@@ -60,8 +57,7 @@ data class Libre2UiState(
     val remainingMinutes: Long? = null,
     val warmupRemainingMinutes: Long? = null,
     val connection: Libre2ConnectionState = Libre2ConnectionState.IDLE,
-    val lastPacketMinutesAgo: Long? = null,
-    val scanning: Boolean = false
+    val lastPacketMinutesAgo: Long? = null
 )
 
 /** One stored value for the list. */
@@ -80,45 +76,47 @@ class Libre2ViewModel(
     private val profileUtil: ProfileUtil,
     private val preferences: Preferences,
     private val dateUtil: DateUtil,
-    private val persistenceLayer: PersistenceLayer,
-    val healthConnect: Libre2HealthConnect
+    private val persistenceLayer: PersistenceLayer
 ) : ViewModel() {
 
-    private val scanning = MutableStateFlow(false)
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+    private val _selectedSerial = MutableStateFlow<String?>(null)
+    val selectedSerial: StateFlow<String?> = _selectedSerial.asStateFlow()
     private val _events = MutableSharedFlow<Libre2Event>(extraBufferCapacity = 4)
     val events: SharedFlow<Libre2Event> = _events.asSharedFlow()
 
-    val uiState: StateFlow<Libre2UiState> = combine(
-        manager.sensor,
-        manager.lastReading,
-        manager.connectionState,
-        manager.lastFrameTime,
-        combine(scanning, tickerFlow(15_000L)) { s, _ -> s }
-    ) { sensor, reading, connection, lastFrame, isScanning ->
+    val sensorStates: StateFlow<List<Libre2UiState>> = combine(
+        manager.sensors,
+        manager.statuses,
+        tickerFlow(15_000L)
+    ) { sensors, statuses, _ ->
         val now = dateUtil.now()
-        val base = build(sensor, now).copy(connection = connection, scanning = isScanning)
-        val recent = reading?.takeIf { now - it.timestamp < STALE_MS }
-        base.copy(
-            glucose = recent?.let { profileUtil.fromMgdlToStringWithUnits(it.mgdl.toDouble()) },
-            bgLevel = recent?.let { level(it.mgdl) } ?: Libre2BgLevel.NONE,
-            trend = recent?.trend ?: TrendArrow.NONE,
-            minutesAgo = reading?.let { (now - it.timestamp).coerceAtLeast(0) / 60_000 },
-            lastPacketMinutesAgo = lastFrame.takeIf { it > 0 }?.let { (now - it).coerceAtLeast(0) / 60_000 }
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Libre2UiState())
-
-    /** The last day of values from this sensor, newest first. */
-    val readings: StateFlow<List<Libre2ListItem>> = combine(manager.lastReading, tickerFlow(60_000L)) { _, _ -> }
-        .map {
-            persistenceLayer.getBgReadingsDataFromTime(dateUtil.now() - DAY_MS, false)
-                .filter { it.sourceSensor == SourceSensor.LIBRE_2 }
-                .take(MAX_LIST)
-                .map { Libre2ListItem(it.timestamp, profileUtil.fromMgdlToStringWithUnits(it.value), it.trendArrow) }
+        sensors.map { sensor ->
+            val status = statuses[sensor.serial]
+            val reading = status?.reading
+            val recent = reading?.takeIf { now - it.timestamp < STALE_MS }
+            build(sensor, now).copy(
+                connection = status?.connection ?: Libre2ConnectionState.IDLE,
+                glucose = recent?.let { profileUtil.fromMgdlToStringWithUnits(it.mgdl.toDouble()) },
+                bgLevel = recent?.let { level(it.mgdl) } ?: Libre2BgLevel.NONE,
+                trend = recent?.trend ?: TrendArrow.NONE,
+                minutesAgo = reading?.let { (now - it.timestamp).coerceAtLeast(0) / 60_000 },
+                lastPacketMinutesAgo = status?.lastFrameTime?.takeIf { it > 0 }?.let { (now - it).coerceAtLeast(0) / 60_000 }
+            )
         }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The last day of values from Libre sensors, newest first. */
+    val readings: StateFlow<List<Libre2ListItem>> = combine(manager.statuses, tickerFlow(60_000L)) { _, _ ->
+        persistenceLayer.getBgReadingsDataFromTime(dateUtil.now() - DAY_MS, false)
+            .filter { it.sourceSensor == SourceSensor.LIBRE_2 }
+            .take(MAX_LIST)
+            .map { Libre2ListItem(it.timestamp, profileUtil.fromMgdlToStringWithUnits(it.value), it.trendArrow) }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private fun build(sensor: Libre2Sensor?, now: Long): Libre2UiState {
-        if (sensor == null) return Libre2UiState()
+    private fun build(sensor: Libre2Sensor, now: Long): Libre2UiState {
         val start = sensor.start.takeIf { it > 0 }?.let { Libre2Readings.startMillis(it) }
         val age = start?.let { (now - it).coerceAtLeast(0) / 60_000 }
         val phase = when (sensor.sensorState) {
@@ -133,6 +131,7 @@ class Libre2ViewModel(
             hasSensor = true,
             serial = sensor.serial,
             generation = sensor.generation,
+            wearMinutes = sensor.wearMinutes,
             phase = phase,
             streamingEnabled = sensor.streamingEnabled,
             sensorStart = start,
@@ -165,20 +164,26 @@ class Libre2ViewModel(
     }
 
     fun onTag(tag: Tag) {
-        if (scanning.value) return
-        scanning.value = true
+        if (_scanning.value) return
+        _scanning.value = true
         viewModelScope.launch {
             try {
-                _events.emit(Libre2Event.ScanDone(manager.scan(tag)))
+                val outcome = manager.scan(tag)
+                if (outcome is Libre2ScanOutcome.Success) selectSensor(outcome.serial)
+                _events.emit(Libre2Event.ScanDone(outcome))
             } finally {
-                scanning.value = false
+                _scanning.value = false
             }
         }
     }
 
-    fun reconnect() = manager.reconnect()
+    fun selectSensor(serial: String) {
+        _selectedSerial.value = serial
+    }
 
-    fun removeSensor() = manager.removeSensor()
+    fun reconnect(serial: String) = manager.reconnect(serial)
+
+    fun removeSensor(serial: String) = manager.removeSensor(serial)
 
     private companion object {
 

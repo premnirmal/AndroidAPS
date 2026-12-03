@@ -8,6 +8,50 @@ import org.junit.jupiter.api.Test
 
 class Libre2ReadingsTest {
 
+    @Test
+    fun spacingChecksBothNeighborsAndTheExactLoopGuardBoundary() {
+        val times = listOf(79_999L, 80_000L, 90_000L, 100_000L, 110_000L, 120_000L, 120_001L)
+        val readings = times.map { Libre2Reading(it, 120, TrendArrow.FLAT) }
+
+        val accepted = Libre2Readings.spaced(readings, listOf(100_000L))
+
+        assertThat(accepted.map { it.timestamp }).containsExactly(79_999L, 120_001L).inOrder()
+        assertThat(accepted).containsExactly(readings.first(), readings.last()).inOrder()
+    }
+
+    @Test
+    fun spacingAlsoChecksOtherReadingsInTheSameBatch() {
+        val readings = listOf(160_000L, 100_000L, 100_000L, 110_000L, 120_000L, 130_000L)
+            .map { Libre2Reading(it, 120, TrendArrow.FLAT) }
+
+        assertThat(Libre2Readings.spaced(readings, emptyList()).map { it.timestamp })
+            .containsExactly(100_000L, 130_000L, 160_000L).inOrder()
+    }
+
+    @Test
+    fun twoSensorsCanSupplyAlternatingMinuteReadings() {
+        val first = listOf(60_000L, 120_000L, 180_000L)
+        val second = listOf(90_000L, 150_000L, 210_000L).map { Libre2Reading(it, 130, TrendArrow.FLAT) }
+
+        assertThat(Libre2Readings.spaced(second, first)).containsExactlyElementsIn(second).inOrder()
+        assertThat(Libre2Readings.spaced(second, first + second.map { it.timestamp })).isEmpty()
+    }
+
+    @Test
+    fun streamedValuesAreStoredOnlyEveryThreeMinutes() {
+        val minute = 60_000L
+        var lastStored: Long? = null
+        val stored = (0L..9L).map { it * minute + 1_000_000L }.filter { time ->
+            Libre2Readings.dueForStore(time, lastStored).also { if (it) lastStored = time }
+        }
+
+        assertThat(stored).containsExactly(1_000_000L, 1_000_000L + 3 * minute, 1_000_000L + 6 * minute, 1_000_000L + 9 * minute).inOrder()
+        // A frame a few seconds early still counts, a clock that jumps back stores at once.
+        assertThat(Libre2Readings.dueForStore(1_000_000L + 3 * minute - 5_000L, 1_000_000L)).isTrue()
+        assertThat(Libre2Readings.dueForStore(1_000_000L + 2 * minute, 1_000_000L)).isFalse()
+        assertThat(Libre2Readings.dueForStore(900_000L, 1_000_000L)).isTrue()
+    }
+
     private val start = 500_000_000L
     private val startMs = Libre2Readings.startMillis(start)
 

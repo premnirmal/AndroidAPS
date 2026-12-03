@@ -2,10 +2,14 @@ package app.aaps.cgm.libre2
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import app.aaps.cgm.libre2.compose.Libre2ComposeContent
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.plugin.PermissionGroup
 import app.aaps.core.interfaces.plugin.PluginBase
@@ -17,6 +21,9 @@ import app.aaps.core.interfaces.source.BgSource
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.core.keys.interfaces.withChangeGuard
+import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.activities.HealthConnectPermissionActivity
 import app.aaps.core.ui.compose.icons.IcGenericCgm
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import dev.zacsweers.metro.AppScope
@@ -40,7 +47,9 @@ class Libre2SourcePlugin(
     preferences: Preferences,
     notificationManager: NotificationManager,
     blePreCheck: BlePreCheck,
-    private val manager: Libre2Manager
+    private val manager: Libre2Manager,
+    private val context: Context,
+    private val healthConnect: Libre2HealthConnect
 ) : PluginBaseWithPreferences(
     PluginDescription()
         .mainType(PluginType.BGSOURCE)
@@ -49,8 +58,7 @@ class Libre2SourcePlugin(
         .pluginName(TextRef.AndroidRes(R.string.libre2_name))
         .preferencesVisibleInSimpleMode(false)
         .description(TextRef.AndroidRes(R.string.libre2_description)),
-    ownPreferences = emptyList(),
-    aapsLogger, rh, preferences, notificationManager
+    aapsLogger = aapsLogger, rh = rh, preferences = preferences, notificationManager = notificationManager
 ), BgSource {
 
     override suspend fun onStart() {
@@ -61,7 +69,9 @@ class Libre2SourcePlugin(
         manager.setActive(false)
     }
 
-    override fun hasSensorError(): Boolean = (manager.sensor.value?.sensorState ?: 0) == SENSOR_FAILURE
+    override fun hasSensorError(): Boolean = manager.sensors.value.let { sensors ->
+        sensors.isNotEmpty() && sensors.all { it.sensorState == SENSOR_FAILURE }
+    }
 
     @SuppressLint("InlinedApi")
     override fun requiredPermissions(): List<PermissionGroup> = listOf(
@@ -75,7 +85,24 @@ class Libre2SourcePlugin(
     override fun getPreferenceScreenContent() = PreferenceSubScreenDef(
         key = "bg_source_settings",
         title = pluginDescription.pluginName!!,
-        items = listOf(BooleanKey.BgSourceUploadToNs),
+        items = listOf(
+            BooleanKey.BgSourceUploadToNs,
+            BooleanKey.BgSourceExportToHealthConnect.withChangeGuard { enabled ->
+                when {
+                    !enabled -> null
+                    !healthConnect.isAvailable() -> rh.gs(CoreUiStrings.health_connect_unavailable)
+                    else -> try {
+                        context.startActivity(
+                            Intent(context, HealthConnectPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                        null
+                    } catch (e: ActivityNotFoundException) {
+                        aapsLogger.error(LTag.BGSOURCE, "Libre2: opening Health Connect permission failed", e)
+                        rh.gs(CoreUiStrings.health_connect_permission_failed)
+                    }
+                }
+            }
+        ),
         icon = pluginDescription.icon
     )
 

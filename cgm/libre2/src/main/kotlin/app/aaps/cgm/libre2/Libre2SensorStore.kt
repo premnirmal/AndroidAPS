@@ -6,10 +6,11 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.Base64
 import java.util.Properties
 
-/** What we know about the paired sensor. Byte arrays are kept as they come from the sensor. */
+/** What we know about a linked sensor. Byte arrays are kept as they come from the sensor. */
 data class Libre2Sensor(
     val uid: ByteArray,
     val info: ByteArray,
@@ -46,7 +47,7 @@ data class Libre2Sensor(
 }
 
 /**
- * Saves the sensor and the native algorithm state on this phone only, in private files.
+ * Saves each sensor and its native algorithm state on this phone only, in private files.
  *
  * Not in `Preferences` on purpose: the uid, the enable code and the provisioning data unlock the
  * sensor, so they must not go into a settings export, and a restored copy on another phone would
@@ -58,16 +59,31 @@ class Libre2SensorStore(private val context: Context) {
 
     // Lazy, so building the DI graph does no disk work (and works in JVM tests).
     private val dir by lazy { File(context.filesDir, "libre2") }
-    private val sensorFile by lazy { File(dir, "sensor.properties") }
-    private val stateFile by lazy { File(dir, "state.bin") }
 
     @Synchronized
-    fun load(): Libre2Sensor? {
-        if (!sensorFile.exists()) return null
+    fun loadAll(): List<Libre2Sensor> {
+        val legacySensor = File(dir, "sensor.properties")
+        if (legacySensor.exists()) {
+            val sensor = readSensor(legacySensor)
+            save(sensor)
+            val legacyState = File(dir, "state.bin")
+            if (legacyState.exists()) {
+                saveState(sensor, legacyState.readBytes())
+                check(legacyState.delete()) { "Could not remove old Libre state" }
+            }
+            check(legacySensor.delete()) { "Could not remove old Libre sensor" }
+        }
+        if (!dir.exists()) return emptyList()
+        return (dir.listFiles { file -> file.extension == "properties" } ?: throw IOException("Could not read Libre sensors"))
+            .sortedBy { it.name }
+            .map(::readSensor)
+    }
+
+    private fun readSensor(sensorFile: File): Libre2Sensor {
         val p = Properties()
-        runCatching { sensorFile.inputStream().use { p.load(it) } }.onFailure { return null }
-        val uid = p.getProperty(UID)?.decode() ?: return null
-        val info = p.getProperty(INFO)?.decode() ?: return null
+        sensorFile.inputStream().use { p.load(it) }
+        val uid = requireNotNull(p.getProperty(UID)?.decode()) { "Missing Libre sensor UID" }
+        val info = requireNotNull(p.getProperty(INFO)?.decode()) { "Missing Libre sensor info" }
         return Libre2Sensor(
             uid = uid,
             info = info,
@@ -100,20 +116,25 @@ class Libre2SensorStore(private val context: Context) {
         sensor.provisioning?.let { p.setProperty(PROVISIONING, it.encode()) }
         p.setProperty(SENSOR_STATE, sensor.sensorState.toString())
         val bytes = ByteArrayOutputStream().also { p.store(it, null) }.toByteArray()
-        writeSafely(sensorFile, bytes)
+        writeSafely(sensorFile(sensor), bytes)
     }
 
     @Synchronized
-    fun loadState(): ByteArray? = if (stateFile.exists()) stateFile.readBytes() else null
+    fun loadState(sensor: Libre2Sensor): ByteArray? = stateFile(sensor).let { if (it.exists()) it.readBytes() else null }
 
     @Synchronized
-    fun saveState(state: ByteArray) = writeSafely(stateFile, state)
+    fun saveState(sensor: Libre2Sensor, state: ByteArray) = writeSafely(stateFile(sensor), state)
 
     @Synchronized
-    fun clear() {
-        sensorFile.delete()
-        stateFile.delete()
+    fun remove(sensor: Libre2Sensor) {
+        listOf(sensorFile(sensor), stateFile(sensor)).forEach {
+            check(!it.exists() || it.delete()) { "Could not remove Libre file ${it.name}" }
+        }
     }
+
+    private fun key(sensor: Libre2Sensor): String = sensor.uid.joinToString("") { "%02x".format(it) }
+    private fun sensorFile(sensor: Libre2Sensor) = File(dir, "${key(sensor)}.properties")
+    private fun stateFile(sensor: Libre2Sensor) = File(dir, "${key(sensor)}.bin")
 
     /** Writes to a temporary file first, so a crash never leaves half a file. */
     private fun writeSafely(target: File, bytes: ByteArray) {

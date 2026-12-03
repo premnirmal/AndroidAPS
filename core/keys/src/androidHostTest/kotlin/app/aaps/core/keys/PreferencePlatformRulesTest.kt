@@ -56,6 +56,7 @@ class PreferencePlatformRulesTest {
      * - the notification policy switch: iOS gives an app no say in whether an OS notification appears
      * - allow roaming: iOS publishes no roaming state and desktop reports every link as wifi
      * - Trio mode: it selects the Android app shell
+     * - Health Connect export: Health Connect is only available on Android
      */
     @Test
     fun `restrictions are the exception`() {
@@ -65,7 +66,8 @@ class PreferencePlatformRulesTest {
             "trio_mode", AppPlatform.ANDROID_ONLY,
             "raise_urgent_alarms_as_android_notification", AppPlatform.ANDROID_ONLY,
             "keep_screen_on", setOf(AppPlatform.Android, AppPlatform.Ios),
-            "ns_allow_roaming", AppPlatform.ANDROID_ONLY
+            "ns_allow_roaming", AppPlatform.ANDROID_ONLY,
+            "bg_source_export_to_health_connect", AppPlatform.ANDROID_ONLY
         )
     }
 }
