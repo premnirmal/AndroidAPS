@@ -70,7 +70,8 @@ class Libre2SourcePlugin(
     }
 
     override fun hasSensorError(): Boolean = manager.sensors.value.let { sensors ->
-        sensors.isNotEmpty() && sensors.all { it.sensorState == SENSOR_FAILURE }
+        val statuses = manager.statuses.value
+        sensors.isNotEmpty() && sensors.all { it.sensorState == SENSOR_FAILURE || statuses[it.serial]?.readingError == true }
     }
 
     @SuppressLint("InlinedApi")

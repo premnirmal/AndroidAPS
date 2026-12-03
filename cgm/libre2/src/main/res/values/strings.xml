@@ -32,6 +32,7 @@
     <string name="libre2_phase_not_started">Not started</string>
     <string name="libre2_phase_warmup">Warming up</string>
     <string name="libre2_phase_active">Active</string>
+    <string name="libre2_phase_signal_error">Sensor error, no reading</string>
     <string name="libre2_phase_ended">Ended</string>
     <string name="libre2_phase_failed">Sensor error</string>
     <string name="libre2_phase_unknown">Unknown</string>

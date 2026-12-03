@@ -134,7 +134,7 @@ fun Libre2Screen(
                 state.sensorStart?.let { InfoRow(stringResource(R.string.libre2_started), formatDate(it)) }
                 state.warmupRemainingMinutes?.let { InfoRow(stringResource(R.string.libre2_warmup_left), duration(it)) }
                 state.ageMinutes?.let { InfoRow(stringResource(R.string.libre2_age), duration(it)) }
-                state.remainingMinutes?.takeIf { state.phase == Libre2Phase.ACTIVE }?.let { InfoRow(stringResource(R.string.libre2_remaining), duration(it)) }
+                state.remainingMinutes?.takeIf { state.phase == Libre2Phase.ACTIVE || state.phase == Libre2Phase.SIGNAL_ERROR }?.let { InfoRow(stringResource(R.string.libre2_remaining), duration(it)) }
             }
             Section(stringResource(R.string.libre2_section_connection)) {
                 InfoRow(
@@ -306,20 +306,22 @@ private fun duration(minutes: Long): String =
 
 @Composable
 private fun phaseColor(phase: Libre2Phase): Color? = when (phase) {
-    Libre2Phase.ACTIVE     -> AapsTheme.generalColors.bgInRange
-    Libre2Phase.WARMING_UP -> AapsTheme.generalColors.bgHigh
+    Libre2Phase.ACTIVE       -> AapsTheme.generalColors.bgInRange
+    Libre2Phase.WARMING_UP   -> AapsTheme.generalColors.bgHigh
+    Libre2Phase.SIGNAL_ERROR,
     Libre2Phase.ENDED,
-    Libre2Phase.FAILED     -> MaterialTheme.colorScheme.error
+    Libre2Phase.FAILED       -> MaterialTheme.colorScheme.error
     else                   -> null
 }
 
 private fun phaseText(phase: Libre2Phase): Int = when (phase) {
-    Libre2Phase.NOT_STARTED -> R.string.libre2_phase_not_started
-    Libre2Phase.WARMING_UP  -> R.string.libre2_phase_warmup
-    Libre2Phase.ACTIVE      -> R.string.libre2_phase_active
-    Libre2Phase.ENDED       -> R.string.libre2_phase_ended
-    Libre2Phase.FAILED      -> R.string.libre2_phase_failed
-    Libre2Phase.NONE        -> R.string.libre2_phase_unknown
+    Libre2Phase.NOT_STARTED  -> R.string.libre2_phase_not_started
+    Libre2Phase.WARMING_UP   -> R.string.libre2_phase_warmup
+    Libre2Phase.ACTIVE       -> R.string.libre2_phase_active
+    Libre2Phase.SIGNAL_ERROR -> R.string.libre2_phase_signal_error
+    Libre2Phase.ENDED        -> R.string.libre2_phase_ended
+    Libre2Phase.FAILED       -> R.string.libre2_phase_failed
+    Libre2Phase.NONE         -> R.string.libre2_phase_unknown
 }
 
 // The security generation does not tell the product: many Libre 2 Plus sensors use gen 1. The wear time does.
