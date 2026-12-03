@@ -42,7 +42,9 @@ sealed class Libre2ScanOutcome {
 data class Libre2SensorStatus(
     val reading: Libre2Reading? = null,
     val connection: Libre2ConnectionState = Libre2ConnectionState.IDLE,
-    val lastFrameTime: Long = 0
+    val lastFrameTime: Long = 0,
+    /** True while the sensor sends data but marks its values as bad. See [Libre2SignalCheck]. */
+    val readingError: Boolean = false
 )
 
 /**
@@ -72,6 +74,9 @@ class Libre2Manager(
 
     /** Time of the last value stored per sensor serial. Only used under [mutex]. */
     private val lastStored = mutableMapOf<String, Long>()
+
+    /** Bad value tracking per sensor serial. Only used under [mutex]. */
+    private val signalChecks = mutableMapOf<String, Libre2SignalCheck>()
 
     // Lazy, so building the DI graph does not read the disk.
     private val _sensors by lazy { MutableStateFlow(store.loadAll()) }
@@ -169,6 +174,7 @@ class Libre2Manager(
                 }
                 closeLink(serial)
                 lastStored -= serial
+                signalChecks -= serial
                 _statuses.update { it - serial }
             }
         }
@@ -226,6 +232,7 @@ class Libre2Manager(
             if (result.start > 0) updated = updated.copy(start = result.start)
         }
         saveSensor(updated)
+        result?.let { updateReadingError(updated, it, fromScan = true) }
 
         val readings = result?.let { Libre2Readings.from(it, now, withHistory = true) } ?: emptyList()
         if (streaming != null) closeLink(updated.serial)
@@ -279,8 +286,17 @@ class Libre2Manager(
                 if (next != current) {
                     saveSensor(next)
                 }
+                updateReadingError(next, result, fromScan = false)
                 storeReadings(next, Libre2Readings.from(result, now, withHistory = false), null, streamed = true)
             }
+        }
+    }
+
+    /** Call under [mutex]. */
+    private fun updateReadingError(sensor: Libre2Sensor, result: Libre2Result, fromScan: Boolean) {
+        val error = signalChecks.getOrPut(sensor.serial) { Libre2SignalCheck() }.onResult(result, sensor.warmupMinutes, fromScan)
+        _statuses.update { statuses ->
+            statuses + (sensor.serial to (statuses[sensor.serial] ?: Libre2SensorStatus()).copy(readingError = error))
         }
     }
 

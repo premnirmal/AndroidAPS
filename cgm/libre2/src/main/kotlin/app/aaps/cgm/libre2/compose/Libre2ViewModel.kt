@@ -34,7 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Sensor life phase shown in the UI. */
-enum class Libre2Phase { NONE, NOT_STARTED, WARMING_UP, ACTIVE, ENDED, FAILED }
+enum class Libre2Phase { NONE, NOT_STARTED, WARMING_UP, ACTIVE, SIGNAL_ERROR, ENDED, FAILED }
 
 /** Glucose compared to the user's low and high marks. */
 enum class Libre2BgLevel { NONE, LOW, IN_RANGE, HIGH }
@@ -96,7 +96,7 @@ class Libre2ViewModel(
             val status = statuses[sensor.serial]
             val reading = status?.reading
             val recent = reading?.takeIf { now - it.timestamp < STALE_MS }
-            build(sensor, now).copy(
+            build(sensor, status?.readingError == true, now).copy(
                 connection = status?.connection ?: Libre2ConnectionState.IDLE,
                 glucose = recent?.let { profileUtil.fromMgdlToStringWithUnits(it.mgdl.toDouble()) },
                 bgLevel = recent?.let { level(it.mgdl) } ?: Libre2BgLevel.NONE,
@@ -116,7 +116,7 @@ class Libre2ViewModel(
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private fun build(sensor: Libre2Sensor, now: Long): Libre2UiState {
+    private fun build(sensor: Libre2Sensor, readingError: Boolean, now: Long): Libre2UiState {
         val start = sensor.start.takeIf { it > 0 }?.let { Libre2Readings.startMillis(it) }
         val age = start?.let { (now - it).coerceAtLeast(0) / 60_000 }
         val phase = when (sensor.sensorState) {
@@ -127,6 +127,7 @@ class Libre2ViewModel(
             6    -> Libre2Phase.FAILED
             else -> Libre2Phase.NONE
         }.let { if (it == Libre2Phase.ACTIVE && age != null && age >= sensor.wearMinutes) Libre2Phase.ENDED else it }
+            .let { if (it == Libre2Phase.ACTIVE && readingError) Libre2Phase.SIGNAL_ERROR else it }
         return Libre2UiState(
             hasSensor = true,
             serial = sensor.serial,
