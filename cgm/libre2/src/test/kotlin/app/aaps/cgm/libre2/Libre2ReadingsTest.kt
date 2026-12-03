@@ -37,6 +37,21 @@ class Libre2ReadingsTest {
         assertThat(Libre2Readings.spaced(second, first + second.map { it.timestamp })).isEmpty()
     }
 
+    @Test
+    fun streamedValuesAreStoredOnlyEveryThreeMinutes() {
+        val minute = 60_000L
+        var lastStored: Long? = null
+        val stored = (0L..9L).map { it * minute + 1_000_000L }.filter { time ->
+            Libre2Readings.dueForStore(time, lastStored).also { if (it) lastStored = time }
+        }
+
+        assertThat(stored).containsExactly(1_000_000L, 1_000_000L + 3 * minute, 1_000_000L + 6 * minute, 1_000_000L + 9 * minute).inOrder()
+        // A frame a few seconds early still counts, a clock that jumps back stores at once.
+        assertThat(Libre2Readings.dueForStore(1_000_000L + 3 * minute - 5_000L, 1_000_000L)).isTrue()
+        assertThat(Libre2Readings.dueForStore(1_000_000L + 2 * minute, 1_000_000L)).isFalse()
+        assertThat(Libre2Readings.dueForStore(900_000L, 1_000_000L)).isTrue()
+    }
+
     private val start = 500_000_000L
     private val startMs = Libre2Readings.startMillis(start)
 

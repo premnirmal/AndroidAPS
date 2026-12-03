@@ -124,7 +124,7 @@ class Libre2BleManager(
         val scanner = bluetoothManager?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
         if (scanner == null) {
             aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: Bluetooth is off")
-            retryLater(RECONNECT_DELAY)
+            retryLater(BLUETOOTH_OFF_RETRY_DELAY)
             return
         }
         val filters = mutableListOf(ScanFilter.Builder().setDeviceName(DEVICE_PREFIX + target.serial).build())
@@ -282,6 +282,8 @@ class Libre2BleManager(
                         phase = Phase.STREAMING
                         _state.value = Libre2ConnectionState.STREAMING
                         aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: streaming")
+                        // Setup needs quick round trips. After it, only one small frame comes each minute.
+                        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
                         armWatchdog()
                     }
 
@@ -485,6 +487,7 @@ class Libre2BleManager(
         private const val WRITE_RETRIES = 5
         private const val WRITE_RETRY_DELAY = 100L
         private const val RECONNECT_DELAY = 5_000L
+        private const val BLUETOOTH_OFF_RETRY_DELAY = 60_000L
         private const val SCAN_TIMEOUT = 60_000L
         private const val WATCHDOG_TIMEOUT = 180_000L
         private const val STATUS_REMOTE_TERMINATED = 19

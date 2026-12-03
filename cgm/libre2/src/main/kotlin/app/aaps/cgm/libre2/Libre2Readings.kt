@@ -34,6 +34,16 @@ object Libre2Readings {
         }
     }
 
+    /** The sensor streams every minute, but we store a streamed value only this often, to save battery. */
+    const val STREAM_STORE_INTERVAL_MS = 3 * 60_000L
+
+    /** Frame times can be a little early, so a value this much before the interval is still stored. */
+    private const val STREAM_STORE_TOLERANCE_MS = 30_000L
+
+    /** True when a streamed value at [timestamp] should be stored. [lastStored] is the time of the last stored value, or null. */
+    fun dueForStore(timestamp: Long, lastStored: Long?): Boolean =
+        lastStored == null || timestamp < lastStored || timestamp - lastStored >= STREAM_STORE_INTERVAL_MS - STREAM_STORE_TOLERANCE_MS
+
     /** When the time from the sensor start is further than this from now, we use now instead. */
     private const val MAX_CLOCK_DIFF = 15 * 60 * 1000L
 
