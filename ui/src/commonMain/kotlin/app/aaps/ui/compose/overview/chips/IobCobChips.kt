@@ -7,8 +7,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import app.aaps.core.ui.compose.AapsSpacing
 
 /**
- * @see IobCobChipsRowPreview
- * @see IobCobChipsRowCarbsReqPreview
+ * The IOB and COB chips of the Trio info sheet. The AAPS overview shows these values with `IobCobValues`.
  */
 @Composable
 fun IobCobChipsRow(

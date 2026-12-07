@@ -1,6 +1,7 @@
 package app.aaps.ui.compose.overview.chips
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -22,7 +23,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -34,25 +34,14 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalAapsScale
-import app.aaps.core.ui.compose.icons.IcLoopClosed
-import app.aaps.core.ui.compose.icons.IcLoopDisabled
-import app.aaps.core.ui.compose.icons.IcLoopDisconnected
-import app.aaps.core.ui.compose.icons.IcLoopLgs
-import app.aaps.core.ui.compose.icons.IcLoopOpen
-import app.aaps.core.ui.compose.icons.IcLoopPaused
-import app.aaps.core.ui.compose.icons.IcLoopPausedDst
-import app.aaps.core.ui.compose.icons.IcLoopPausedPump
-import app.aaps.core.ui.compose.icons.IcLoopSuperbolus
 import app.aaps.core.ui.compose.icons.IcQuestion
-import app.aaps.core.ui.compose.loopColor
 import app.aaps.core.ui.compose.stringResource
+import app.aaps.ui.compose.overview.SmbState
 import app.aaps.ui.compose.overview.graphs.TriangleShape
 
 /**
- * @see RunningModeChipClosedLoopPreview
- * @see RunningModeChipSuspendedPreview
- * @see RunningModeChipClosedLoopSmbPreview
- * @see RunningModeChipOpenLoopSmbPreview
+ * The running mode chip of the Trio info sheet. The AAPS overview shows the running mode in its pill and
+ * around BG instead, see `OverviewPill` and `RunningModeRing`.
  */
 /**
  * [mode] is null when no running mode is known for now - a client that has never synced a permanent
@@ -64,19 +53,17 @@ import app.aaps.ui.compose.overview.graphs.TriangleShape
 fun RunningModeChip(
     mode: RM.Mode?,
     text: String,
-    progress: Float,
     modifier: Modifier = Modifier,
     remaining: String = "",
     sceneManaged: Boolean = false,
-    smbEnabled: Boolean = false,
+    smbState: SmbState = SmbState.OFF,
     enabled: Boolean = true,
     onClick: () -> Unit = {}
 ) {
     val iconColor = mode?.toColor() ?: MaterialTheme.colorScheme.onSurfaceVariant
     // A suspended or disconnected pump is a problem and gets a fill. Another temporary mode (super
-    // bolus) only its icon. A mode with an end gets a shade for the time passed, over the fill too, see chipShade
-    val isProblem = mode == RM.Mode.DISCONNECTED_PUMP || mode == RM.Mode.SUSPENDED_BY_PUMP ||
-        mode == RM.Mode.SUSPENDED_BY_USER || mode == RM.Mode.SUSPENDED_BY_DST
+    // bolus) only its icon
+    val isProblem = mode?.isProblem() == true
     val containerColor = if (isProblem) iconColor.copy(alpha = CHIP_PROBLEM_FILL_ALPHA) else Color.Transparent
 
     val haptic = LocalHapticFeedback.current
@@ -97,7 +84,6 @@ fun RunningModeChip(
                 modifier = Modifier
                     .width(IntrinsicSize.Max)
                     .fillMaxHeight()
-                    .chipShade(progress)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -112,15 +98,20 @@ fun RunningModeChip(
                             tint = iconColor,
                             modifier = Modifier.fillMaxSize()
                         )
-                        if (smbEnabled) {
+                        if (smbState != SmbState.OFF) {
                             // Only a small drawn triangle; named so the chip reads "Closed Loop, SMB".
+                            // Filled when SMB runs, only an outline when a constraint stops it now.
                             val smbLabel = stringResource(CoreUiStrings.smb_shortname)
+                            val smbColor = AapsTheme.elementColors.insulin
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .offset(x = 4.dp, y = 4.dp)
                                     .size(13.dp)
-                                    .background(AapsTheme.elementColors.insulin, TriangleShape)
+                                    .then(
+                                        if (smbState == SmbState.ON) Modifier.background(smbColor, TriangleShape)
+                                        else Modifier.border(1.5.dp, smbColor, TriangleShape)
+                                    )
                                     .semantics { contentDescription = smbLabel }
                             )
                         }
@@ -140,28 +131,4 @@ fun RunningModeChip(
             }
         }
     }
-}
-
-/**
- * Extension to get theme color for RM.Mode.
- * Thin composable wrapper around the shared [loopColor] mapping.
- */
-@Composable
-internal fun RM.Mode.toColor(): Color = loopColor(AapsTheme.generalColors)
-
-/**
- * Extension to get Compose icon for RM.Mode
- */
-internal fun RM.Mode.toIcon(): ImageVector = when (this) {
-    RM.Mode.CLOSED_LOOP       -> IcLoopClosed
-    RM.Mode.CLOSED_LOOP_LGS   -> IcLoopLgs
-    RM.Mode.OPEN_LOOP         -> IcLoopOpen
-    RM.Mode.DISABLED_LOOP     -> IcLoopDisabled
-    RM.Mode.SUPER_BOLUS       -> IcLoopSuperbolus
-    RM.Mode.DISCONNECTED_PUMP -> IcLoopDisconnected
-    RM.Mode.SUSPENDED_BY_PUMP -> IcLoopPausedPump
-    RM.Mode.SUSPENDED_BY_DST  -> IcLoopPausedDst
-    RM.Mode.SUSPENDED_BY_USER -> IcLoopPaused
-
-    RM.Mode.RESUME            -> IcLoopClosed
 }

@@ -19,7 +19,6 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
 import app.aaps.core.interfaces.utils.DecimalFormatter
-import app.aaps.ui.UiStrings
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -90,7 +89,7 @@ internal class ChipsViewModelTest {
     }
 
     @Test
-    fun `COB keeps the plain value separate from the required carbs message`() = runTest {
+    fun `COB text is the plain value and the required carbs come separately`() = runTest {
         try {
             val result = mock<APSResult>()
             whenever(result.carbsReq).thenReturn(15)
@@ -104,14 +103,11 @@ internal class ChipsViewModelTest {
             whenever(iobCobCalculator.getCobInfo("ChipsViewModel COB")).thenReturn(CobInfo(1_000L, 25.0, 0.0))
             whenever(persistenceLayer.getNewestCarbs()).thenReturn(null)
             whenever(rh.gs(InterfacesStrings.format_carbs, 25)).thenReturn("25 g")
-            whenever(rh.gs(InterfacesStrings.format_carbs, 15)).thenReturn("15 g")
-            whenever(rh.gs(UiStrings.cob_with_carbs_required, "25 g", "15 g")).thenReturn("25 g (15 g required)")
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { sut.cobUiState.collect {} }
 
             runCurrent()
 
-            assertThat(sut.cobUiState.value.baseText).isEqualTo("25 g")
-            assertThat(sut.cobUiState.value.text).isEqualTo("25 g (15 g required)")
+            assertThat(sut.cobUiState.value.text).isEqualTo("25 g")
             assertThat(sut.cobUiState.value.carbsReq).isEqualTo(15)
             assertThat(sut.cobUiState.value.cobValue).isEqualTo(25.0)
         } finally {

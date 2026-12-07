@@ -32,9 +32,7 @@ import app.aaps.core.ui.compose.navigation.icon
 import app.aaps.core.ui.compose.stringResource
 
 /**
- * @see CobChipPreview
- * @see CobChipZeroPreview
- * @see CobChipBlinkingPreview
+ * The COB chip of the Trio info sheet, see [IobCobChipsRow]. The carbs the loop asks for come after the value.
  */
 @Composable
 internal fun CobChip(
@@ -97,7 +95,7 @@ internal fun CobChip(
                 )
             }
             Text(
-                text = state.text,
+                text = state.spokenText(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

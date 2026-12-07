@@ -27,14 +27,16 @@ import app.aaps.ui.compose.overview.chips.SensitivityUiState
 import app.aaps.ui.compose.overview.chips.TbrChip
 import app.aaps.ui.compose.overview.chips.TempTargetChip
 
+/**
+ * The chips of the Trio info sheet. The AAPS overview shows the same state with [OverviewHeader].
+ */
 @Composable
 fun OverviewChipsColumn(
     runningMode: RM.Mode?,
     runningModeText: String,
     runningModeRemaining: String,
-    runningModeProgress: Float,
     runningModeSceneManaged: Boolean = false,
-    smbEnabled: Boolean = false,
+    smbState: SmbState = SmbState.OFF,
     profileName: String,
     isProfileModified: Boolean,
     profileProgress: Float,
@@ -66,9 +68,8 @@ fun OverviewChipsColumn(
             runningMode = runningMode,
             runningModeText = runningModeText,
             runningModeRemaining = runningModeRemaining,
-            runningModeProgress = runningModeProgress,
             runningModeSceneManaged = runningModeSceneManaged,
-            smbEnabled = smbEnabled,
+            smbState = smbState,
             profileName = profileName,
             isProfileModified = isProfileModified,
             profileProgress = profileProgress,
@@ -102,9 +103,8 @@ private fun NarrowChips(
     runningMode: RM.Mode?,
     runningModeText: String,
     runningModeRemaining: String,
-    runningModeProgress: Float,
     runningModeSceneManaged: Boolean,
-    smbEnabled: Boolean,
+    smbState: SmbState,
     profileName: String,
     isProfileModified: Boolean,
     profileProgress: Float,
@@ -128,10 +128,9 @@ private fun NarrowChips(
             RunningModeChip(
                 mode = runningMode,
                 text = runningModeText,
-                progress = runningModeProgress,
                 remaining = runningModeRemaining,
                 sceneManaged = runningModeSceneManaged,
-                smbEnabled = smbEnabled,
+                smbState = smbState,
                 enabled = commandsAllowed && LocalClientRole.current.allows(ElementType.RUNNING_MODE.role),
                 onClick = { onNavigate(NavigationRequest.Element(ElementType.RUNNING_MODE)) }
             )

@@ -114,6 +114,7 @@ import app.aaps.ui.compose.main.SensorInfo
 import app.aaps.ui.compose.notificationsSheet.NotificationBottomSheet
 import app.aaps.ui.compose.overview.BgInfoSection
 import app.aaps.ui.compose.overview.OverviewChipsColumn
+import app.aaps.ui.compose.overview.SmbState
 import app.aaps.ui.compose.overview.TimeInRangeDistributionBar
 import app.aaps.ui.compose.overview.TimeInRangeToday
 import app.aaps.ui.compose.overview.TrioOverviewModel
@@ -207,13 +208,12 @@ fun TrioOverviewScreen(
         runningMode = runningMode,
         runningModeText = runningModeText,
         runningModeRemaining = runningModeRemaining,
-        runningModeProgress = runningModeProgress,
         runningModeSceneManaged = runningModeSceneManaged,
         lastLoopAgeMillis = lastLoopAgeMillis,
         isLooping = isLooping,
         algorithmReasoning = algorithmReasoning,
         loopStoppedReason = loopStoppedReason,
-        smbEnabled = smbEnabled,
+        smbState = smbState,
         tbrState = tbrState,
         calcProgress = calcProgress,
         bgInfo = bgInfoState.bgInfo,
@@ -295,13 +295,12 @@ private fun TrioOverviewContent(
     runningMode: RM.Mode?,
     runningModeText: String,
     runningModeRemaining: String,
-    runningModeProgress: Float,
     runningModeSceneManaged: Boolean,
     lastLoopAgeMillis: Long?,
     isLooping: Boolean,
     algorithmReasoning: String?,
     loopStoppedReason: String?,
-    smbEnabled: Boolean,
+    smbState: SmbState,
     tbrState: TbrState,
     calcProgress: Int,
     bgInfo: BgInfoData?,
@@ -480,7 +479,7 @@ private fun TrioOverviewContent(
                         )
                         MetricRow(
                             label = stringResource(app.aaps.core.ui.R.string.cob),
-                            value = cobUiState.baseText.ifEmpty { cobUiState.text },
+                            value = cobUiState.text,
                             modifier = Modifier,
                             trailingContent = {
                                 if (cobUiState.carbsReq > 0) {
@@ -575,9 +574,8 @@ private fun TrioOverviewContent(
             runningMode = runningMode,
             runningModeText = runningModeText,
             runningModeRemaining = runningModeRemaining,
-            runningModeProgress = runningModeProgress,
             runningModeSceneManaged = runningModeSceneManaged,
-            smbEnabled = smbEnabled,
+            smbState = smbState,
             tbrState = tbrState,
             algorithmReasoning = algorithmReasoning,
             iobUiState = iobUiState,
@@ -676,13 +674,12 @@ private fun TrioOverviewScreenPreview() {
             runningMode = RM.Mode.CLOSED_LOOP,
             runningModeText = "Closed loop",
             runningModeRemaining = "",
-            runningModeProgress = 0f,
             runningModeSceneManaged = false,
             lastLoopAgeMillis = 45_000L,
             isLooping = false,
             algorithmReasoning = "Glucose is predicted to stay in range. No temp basal change is needed.",
             loopStoppedReason = null,
-            smbEnabled = true,
+            smbState = SmbState.ON,
             tbrState = TbrState.HIGH,
             calcProgress = 65,
             bgInfo = BgInfoData(
@@ -1399,9 +1396,8 @@ private fun PredictionInfoBottomSheet(
     runningMode: RM.Mode?,
     runningModeText: String,
     runningModeRemaining: String,
-    runningModeProgress: Float,
     runningModeSceneManaged: Boolean,
-    smbEnabled: Boolean,
+    smbState: SmbState,
     tbrState: TbrState,
     algorithmReasoning: String?,
     iobUiState: IobUiState,
@@ -1425,9 +1421,8 @@ private fun PredictionInfoBottomSheet(
                 runningMode = runningMode,
                 runningModeText = runningModeText,
                 runningModeRemaining = runningModeRemaining,
-                runningModeProgress = runningModeProgress,
                 runningModeSceneManaged = runningModeSceneManaged,
-                smbEnabled = smbEnabled,
+                smbState = smbState,
                 profileName = profileName,
                 isProfileModified = isProfileModified,
                 profileProgress = profileProgress,

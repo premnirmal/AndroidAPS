@@ -28,6 +28,7 @@ import app.aaps.core.interfaces.clientcontrol.isNotDeliveryError
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ExternalOptions
 import app.aaps.core.interfaces.configuration.appInitializedFlow
+import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -90,6 +91,7 @@ import app.aaps.core.ui.compose.navigation.icon
 import app.aaps.core.ui.extensions.toStringFull
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.aboutDialog.AboutDialogData
+import app.aaps.ui.compose.overview.SmbState
 import app.aaps.ui.compose.overview.TimeInRangeToday
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import app.aaps.ui.compose.quickLaunch.QuickLaunchResolver
@@ -170,7 +172,8 @@ class MainViewModel(
     // (AppCoroutineBindings), so this is the same instance.
     private val appScope: CoroutineScope,
     private val eatReminder: EatReminder,
-    private val clientControlDispatcher: ClientControlActionDispatcher
+    private val clientControlDispatcher: ClientControlActionDispatcher,
+    private val constraintsChecker: ConstraintsChecker
 ) : ViewModel() {
 
     private val trioOverviewData = TrioOverviewData(
@@ -372,7 +375,6 @@ class MainViewModel(
             runningMode = chip.runningMode,
             runningModeText = chip.runningModeText,
             runningModeRemaining = chip.runningModeRemaining,
-            runningModeProgress = chip.runningModeProgress,
             runningModeRecordId = chip.runningModeRecordId,
             lastLoopAgeMillis = chip.lastLoopAgeMillis,
             isLooping = isLooping,
@@ -381,7 +383,7 @@ class MainViewModel(
             tbrState = chip.tbrState,
             tbrText = chip.tbrText,
             tbrProgress = chip.tbrProgress,
-            smbEnabled = ev.smbEnabled,
+            smbState = smbState(ev.smbEnabled),
             pumpEndTimeMillis = chip.pumpEndTimeMillis,
             reservoirUnits = chip.reservoirUnits,
             pumpSuspended = chip.pumpSuspended
@@ -402,6 +404,19 @@ class MainViewModel(
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TempTargetUiState())
+
+    /**
+     * SMB as the overview shows it. On in the preferences is not enough: a constraint can stop it, for
+     * example an objective not reached yet, open loop or a pump without SMB, and then the triangle is only
+     * an outline. Asked again with every chip update, so also every 30 seconds. A client does not loop, so
+     * its own constraints say nothing about the master: there only the preference counts.
+     */
+    private suspend fun smbState(enabledInPreferences: Boolean): SmbState = when {
+        !enabledInPreferences                         -> SmbState.OFF
+        !config.APS                                   -> SmbState.ON
+        constraintsChecker.isSMBModeEnabled().value() -> SmbState.ON
+        else                                          -> SmbState.BLOCKED
+    }
 
     init {
         refreshOverviewState()
@@ -596,27 +611,15 @@ class MainViewModel(
             }
         } else ""
 
-        // Running mode progress and display text
-        val rmProgress = if (rmIsFinite && !rmExpired) {
-            val elapsed = now - rmData.timestamp
-            (elapsed.toFloat() / rmData.duration.toFloat()).coerceIn(0f, 1f)
-        } else 0f
-
+        // Running mode display text
         val rmIsTemporaryFinite = rmData != null && rmData.mode.mustBeTemporary() && rmIsFinite && !rmExpired
-        // Short remaining time shown on the (label-less) running mode chip, e.g. "30'".
+        // Short remaining time of a temporary mode, shown on its own at the top left of BG, e.g. "30'"
         val rmRemaining = if (rmIsTemporaryFinite) {
             dateUtil.untilString(rmData.timestamp + rmData.duration, rh, withParentheses = false)
         } else ""
 
-        val rmText = if (rmData != null) {
-            val modeName = getModeNameString(rmData.mode)
-            // Full text kept for the icon's content description (accessibility).
-            if (rmIsTemporaryFinite) {
-                rh.gs(InterfacesStrings.value_with_detail, modeName, rmRemaining)
-            } else {
-                modeName
-            }
-        } else rh.gs(CoreUiStrings.unknown)
+        // Only the name: the time left has a place of its own
+        val rmText = if (rmData != null) getModeNameString(rmData.mode) else rh.gs(CoreUiStrings.unknown)
 
         chipBuildStep = "pump status"
         val liveProfile = profileFunction.getProfile()
@@ -661,7 +664,6 @@ class MainViewModel(
             runningMode = rmData?.mode ?: cachedOverviewStatus.runningMode,
             runningModeText = rmData?.let { rmText } ?: getModeNameString(cachedOverviewStatus.runningMode),
             runningModeRemaining = rmRemaining,
-            runningModeProgress = rmProgress,
             runningModeRecordId = if (rmExpired) 0 else rmData?.recordId ?: 0,
             lastLoopAgeMillis = newestLastLoop?.let { (now - it).coerceAtLeast(0L) },
             algorithmReasoning = currentAlgorithmReasoning(),
@@ -1283,7 +1285,6 @@ private data class ChipState(
     val runningMode: RM.Mode? = null,
     val runningModeText: String = "",
     val runningModeRemaining: String = "",
-    val runningModeProgress: Float = 0f,
     val runningModeRecordId: Long = 0,
     val lastLoopAgeMillis: Long? = null,
     val algorithmReasoning: String? = null,

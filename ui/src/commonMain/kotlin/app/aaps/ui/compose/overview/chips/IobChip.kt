@@ -29,8 +29,7 @@ import app.aaps.core.ui.compose.navigation.icon
 import app.aaps.core.ui.compose.stringResource
 
 /**
- * @see IobChipPreview
- * @see IobChipZeroPreview
+ * The IOB chip of the Trio info sheet, see [IobCobChipsRow].
  */
 @Composable
 internal fun IobChip(
