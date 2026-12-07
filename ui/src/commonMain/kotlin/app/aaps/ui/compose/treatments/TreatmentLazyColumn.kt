@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.resources.TextResolver
+import app.aaps.core.ui.compose.LocalBottomBarPadding
 import app.aaps.core.ui.compose.LocalDateUtil
 
 /**
@@ -47,6 +49,8 @@ fun <T> TreatmentLazyColumn(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
+        // Room for a floating bottom bar (Trio), so the last item can scroll above it.
+        contentPadding = PaddingValues(bottom = LocalBottomBarPadding.current),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         groupedByDay.forEach { (dateString, itemsForDay) ->

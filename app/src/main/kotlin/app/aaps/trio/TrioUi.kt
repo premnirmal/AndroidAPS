@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import app.aaps.trio.ui.compose.main.GlassBackdrop
 import app.aaps.ui.compose.main.TrioNavTab
 import app.aaps.ui.compose.overview.TrioOverviewModel
 
@@ -17,6 +18,7 @@ interface TrioUi {
         onScenesClick: () -> Unit,
         onTabSelected: (TrioNavTab) -> Unit,
         onAddClick: () -> Unit,
+        backdrop: GlassBackdrop,
         modifier: Modifier
     )
 

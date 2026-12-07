@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.preferences
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -36,6 +38,7 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsTopAppBar
 import app.aaps.core.ui.compose.ComposeScreenContent
+import app.aaps.core.ui.compose.LocalBottomBarPadding
 import app.aaps.core.ui.compose.LocalConfig
 import app.aaps.core.ui.compose.LocalPreferences
 import app.aaps.core.ui.compose.LocalSnackbarHostState
@@ -168,7 +171,13 @@ fun AllPreferencesScreen(
     )
 
     composeScreen?.let { screen ->
-        screen.Content(onBack = { composeScreen = null })
+        // A sub screen comes from a plugin and does not know about a floating bottom bar (Trio).
+        // Stop it above the bar, so none of its content is hidden behind the bar.
+        Box(modifier = Modifier.fillMaxSize().padding(bottom = LocalBottomBarPadding.current)) {
+            CompositionLocalProvider(LocalBottomBarPadding provides 0.dp) {
+                screen.Content(onBack = { composeScreen = null })
+            }
+        }
         return
     }
 
@@ -185,7 +194,9 @@ fun AllPreferencesScreen(
                         .fillMaxSize()
                         .padding(paddingValues)
                         .verticalScrollIndicators(listState),
-                    state = listState
+                    state = listState,
+                    // Room for a floating bottom bar (Trio), so the last setting can scroll above it.
+                    contentPadding = PaddingValues(bottom = LocalBottomBarPadding.current)
                 ) {
                     item { MasterOfflineBanner(editingEnabled = masterEditingEnabled()) }
                     // Built-in: General settings (first)

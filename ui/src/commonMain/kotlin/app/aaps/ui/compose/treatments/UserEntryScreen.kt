@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +51,7 @@ import app.aaps.core.interfaces.utils.Translator
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsCard
 import app.aaps.core.ui.compose.AapsTheme
+import app.aaps.core.ui.compose.LocalBottomBarPadding
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.MenuItemData
 import app.aaps.core.ui.compose.SelectableListToolbar
@@ -160,6 +162,8 @@ fun UserEntryScreen(
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
+                        // Room for a floating bottom bar (Trio), so the last item can scroll above it.
+                        contentPadding = PaddingValues(bottom = LocalBottomBarPadding.current),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         groupedByDay.forEach { (dateString, itemsForDay) ->

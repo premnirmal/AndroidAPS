@@ -47,6 +47,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.DefaultNavTransitions
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -124,6 +125,8 @@ import app.aaps.settingsstore.AndroidStorage
 import app.aaps.settingsstore.SettingsUnreadableActivity
 import app.aaps.trio.TrioUi
 import app.aaps.trio.ui.compose.main.TrioMainScreen
+import app.aaps.trio.ui.compose.main.trioTabEnterTransition
+import app.aaps.trio.ui.compose.main.trioTabExitTransition
 import app.aaps.ui.compose.aboutDialog.AboutBottomSheet
 import app.aaps.ui.compose.configuration.ConfigurationViewModel
 import app.aaps.ui.compose.insulinManagement.InsulinManagementViewModel
@@ -545,6 +548,25 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         NavHost(
             navController = navController,
             startDestination = AppRoute.Main.route,
+            // Trio tabs crossfade into each other, also with the back gesture. Every other
+            // navigation keeps the default transitions. The pop transitions are given too:
+            // switching back to the overview pops the back stack, and a custom enterTransition
+            // would otherwise change the default pop.
+            enterTransition = { trioTabEnterTransition() ?: DefaultNavTransitions.enterTransition(this) },
+            exitTransition = { trioTabExitTransition() ?: DefaultNavTransitions.exitTransition(this) },
+            popEnterTransition = {
+                trioTabEnterTransition() ?: DefaultNavTransitions.popEnterTransition(DefaultNavTransitions.enterTransition)(this)
+            },
+            popExitTransition = {
+                trioTabExitTransition() ?: DefaultNavTransitions.popExitTransition(DefaultNavTransitions.exitTransition)(this)
+            },
+            // The back gesture from a tab to the overview: the same crossfade, run by the gesture.
+            predictivePopEnterTransition = { swipeEdge ->
+                trioTabEnterTransition() ?: DefaultNavTransitions.predictivePopEnterTransition(this, swipeEdge)
+            },
+            predictivePopExitTransition = { swipeEdge ->
+                trioTabExitTransition() ?: DefaultNavTransitions.predictivePopExitTransition(this, swipeEdge)
+            },
             modifier = Modifier.background(MaterialTheme.colorScheme.background)
         ) {
             composable(AppRoute.Main.route) {

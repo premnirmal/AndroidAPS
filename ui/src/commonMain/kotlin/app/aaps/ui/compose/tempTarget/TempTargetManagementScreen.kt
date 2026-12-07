@@ -61,6 +61,7 @@ import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.AapsTopAppBar
 import app.aaps.core.keys.interfaces.ClientRole
+import app.aaps.core.ui.compose.LocalBottomBarPadding
 import app.aaps.core.ui.compose.LocalClientRole
 import app.aaps.core.ui.compose.MasterOfflineBanner
 import app.aaps.core.ui.compose.ScreenMode
@@ -493,8 +494,9 @@ fun TempTargetManagementScreen(
                                         onNotesChange = viewModel::updateNotes,
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    // Space for the floating toolbar, Cancel sits inside it
-                                    Spacer(modifier = Modifier.height(AapsSpacing.fabClearance))
+                                    // Space for the floating toolbar, Cancel sits inside it, and for a
+                                    // floating bottom bar (Trio) under the toolbar.
+                                    Spacer(modifier = Modifier.height(AapsSpacing.fabClearance + LocalBottomBarPadding.current))
                                 }
                             }
                         }

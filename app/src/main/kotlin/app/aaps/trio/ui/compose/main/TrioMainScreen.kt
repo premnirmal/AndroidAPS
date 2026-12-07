@@ -74,6 +74,8 @@ fun TrioMainScreen(
     val masterReachable by mainViewModel.masterReachable.collectAsStateWithLifecycle()
     val commandsAllowed by mainViewModel.masterOrPairedClient.collectAsStateWithLifecycle()
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    // The glass bottom bar floats over the overview and shows it blurred behind itself.
+    val backdrop = rememberGlassBackdrop()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val previewMode = maxHeight < 500.dp
@@ -109,12 +111,13 @@ fun TrioMainScreen(
                         onScenesClick = onScenesClick,
                         onTabSelected = onTabSelected,
                         onAddClick = { showAddSheet = true },
+                        backdrop = backdrop,
                         modifier = Modifier
                     )
                 }
             }
         ) { padding ->
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().glassBackdropSource(backdrop)) {
                 trioUi.overview(
                     TrioOverviewModel(
                         profileName = uiState.profileName,
@@ -168,15 +171,16 @@ fun TrioMainScreen(
                     )
                 )
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                        .background(MaterialTheme.colorScheme.surface)
-                )
-
                 if (previewMode && !chromeVisible) {
+                    // The bar is hidden, so cover the system navigation area. While the bar shows,
+                    // this area stays clear: the floating glass bar sits over the content there.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                            .background(MaterialTheme.colorScheme.surface)
+                    )
                     val showControls = stringResource(UiStrings.a11y_show_controls)
                     Box(
                         modifier = Modifier

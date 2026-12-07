@@ -24,6 +24,7 @@ class TrioUiImpl @Inject constructor() : TrioUi {
         onScenesClick: () -> Unit,
         onTabSelected: (TrioNavTab) -> Unit,
         onAddClick: () -> Unit,
+        backdrop: GlassBackdrop,
         modifier: Modifier
     ) {
         TrioBottomBar(
@@ -33,6 +34,7 @@ class TrioUiImpl @Inject constructor() : TrioUi {
             onScenesClick = onScenesClick,
             onTabSelected = onTabSelected,
             onAddClick = onAddClick,
+            backdrop = backdrop,
             modifier = modifier
         )
     }

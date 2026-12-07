@@ -51,6 +51,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsTopAppBar
+import app.aaps.core.ui.compose.LocalBottomBarPadding
 import app.aaps.core.ui.compose.dialogs.DatePickerModal
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.stringResource
@@ -117,6 +118,8 @@ fun HistoryScreen(
                 .padding(paddingValues)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                // Room for a floating bottom bar (Trio), so the graphs can scroll above it.
+                .padding(bottom = LocalBottomBarPadding.current)
         ) {
             HistoryToolbar(
                 uiState = uiState,

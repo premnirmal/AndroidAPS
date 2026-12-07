@@ -26,7 +26,9 @@ private val toolbarElevation = 6.dp
  * action goes into the toolbar, also a secondary one like Cancel.
  *
  * Put it in a Box over the content with `Modifier.align(Alignment.BottomCenter)`, and end the content
- * with [AapsSpacing.fabClearance] of space, so the row never covers the last field.
+ * with [AapsSpacing.fabClearance] of space, so the row never covers the last field. When a floating
+ * bottom bar is drawn over the screen, the row moves up by [LocalBottomBarPadding], so add that to
+ * the end of the content too.
  *
  * @param modifier Modifier to be applied to the row
  * @param content The toolbar first, then the FAB
@@ -37,7 +39,10 @@ fun AapsFloatingToolbarRow(
     content: @Composable RowScope.() -> Unit
 ) {
     Row(
-        modifier = modifier.padding(AapsSpacing.extraLarge),
+        modifier = modifier
+            // Sit above a floating bottom bar (Trio), when there is one.
+            .padding(bottom = LocalBottomBarPadding.current)
+            .padding(AapsSpacing.extraLarge),
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large),
         verticalAlignment = Alignment.CenterVertically,
         content = content
