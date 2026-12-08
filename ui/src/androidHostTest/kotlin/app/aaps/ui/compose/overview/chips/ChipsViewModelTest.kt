@@ -18,7 +18,6 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
-import app.aaps.core.interfaces.utils.DecimalFormatter
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,7 +50,6 @@ internal class ChipsViewModelTest {
     @Mock private lateinit var sensitivityOverview: SensitivityOverview
     @Mock private lateinit var bolusProgressData: BolusProgressData
     @Mock private lateinit var rh: ResourceHelper
-    @Mock private lateinit var decimalFormatter: DecimalFormatter
     @Mock private lateinit var rxBus: RxBus
 
     private lateinit var sut: ChipsViewModel
@@ -68,7 +66,7 @@ internal class ChipsViewModelTest {
         whenever(rxBus.toFlow(EventAutosensCalculationFinished::class)).thenReturn(emptyFlow())
         whenever(rxBus.toFlow(EventLoopUpdateGui::class)).thenReturn(emptyFlow())
         whenever(cache.predictionsFlow).thenReturn(MutableStateFlow(emptyList()))
-        sut = ChipsViewModel(cache, iobCobCalculator, loop, config, persistenceLayer, sensitivityOverview, bolusProgressData, rh, decimalFormatter, rxBus)
+        sut = ChipsViewModel(cache, iobCobCalculator, loop, config, persistenceLayer, sensitivityOverview, bolusProgressData, rh, rxBus)
     }
 
     @AfterEach
