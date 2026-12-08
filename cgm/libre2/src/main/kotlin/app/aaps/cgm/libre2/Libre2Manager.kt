@@ -53,6 +53,10 @@ data class Libre2SensorStatus(
  * Values are only written to the database while [setActive] is true, that is while the plugin is
  * the selected BG source. The native algorithm state is saved after every result, because the
  * algorithm smooths over time and needs its history.
+ *
+ * Each sensor sends a value every minute. Like the Trio iOS app, only one value every five minutes
+ * is kept per sensor, with Trio's trend arrow (see [Libre2FiveMinuteFilter]). The
+ * database, Nightscout, Health Connect and the screen all get these five-minute values.
  */
 @SingleIn(AppScope::class)
 @Inject
@@ -74,6 +78,9 @@ class Libre2Manager(
 
     /** Bad value tracking per sensor serial. Only used under [mutex]. */
     private val signalChecks = mutableMapOf<String, Libre2SignalCheck>()
+
+    /** One value every five minutes, per sensor serial. Only used under [mutex]. */
+    private val filters = mutableMapOf<String, Libre2FiveMinuteFilter>()
 
     // Lazy, so building the DI graph does not read the disk.
     private val _sensors by lazy { MutableStateFlow(store.loadAll()) }
@@ -171,6 +178,7 @@ class Libre2Manager(
                 }
                 closeLink(serial)
                 signalChecks -= serial
+                filters -= serial
                 _statuses.update { it - serial }
             }
         }
@@ -235,7 +243,9 @@ class Libre2Manager(
         if (active) startBle()
 
         val insertionTime = updated.start.takeIf { it > 0 }?.let { Libre2Readings.startMillis(it) }
-        val saved = storeReadings(updated, readings, insertionTime)
+        val current = readings.lastOrNull()?.takeIf { result?.hasGlucose == true }
+        val history = if (current != null) readings.dropLast(1) else readings
+        val saved = storeReadings(updated, history, current, insertionTime)
         aapsLogger.debug(LTag.BGSOURCE, "Libre2: scan ${updated.serial} state=${updated.sensorState} readings=${readings.size}")
 
         return Libre2ScanOutcome.Success(updated.serial, scan.activated, streaming != null, saved)
@@ -283,7 +293,9 @@ class Libre2Manager(
                     saveSensor(next)
                 }
                 updateReadingError(next, result, fromScan = false)
-                storeReadings(next, Libre2Readings.from(result, now, withHistory = false), null)
+                // Every frame goes through the native algorithm, because it needs each minute. Only
+                // the five-minute filter decides what is stored.
+                storeReadings(next, emptyList(), Libre2Readings.from(result, now, withHistory = false).lastOrNull(), null)
             }
         }
     }
@@ -298,21 +310,44 @@ class Libre2Manager(
 
     // ---- database ----
 
-    private suspend fun storeReadings(sensor: Libre2Sensor, readings: List<Libre2Reading>, sensorInsertionTime: Long?): Int {
-        readings.lastOrNull()?.let { last ->
+    /** Call under [mutex]. Returns the five-minute filter of [sensor], made on first use. */
+    private suspend fun filterOf(sensor: Libre2Sensor): Libre2FiveMinuteFilter =
+        filters[sensor.serial] ?: Libre2FiveMinuteFilter().also { filter ->
+            // After a restart, start the five minutes from the last Libre value in the database.
+            try {
+                persistenceLayer.getLastGlucoseValue()?.takeIf { it.sourceSensor == SourceSensor.LIBRE_2 }?.let { filter.knownStored(it.timestamp) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aapsLogger.error(LTag.BGSOURCE, "Libre2: reading last value failed", e)
+            }
+            filters[sensor.serial] = filter
+        }
+
+    /**
+     * Stores [history] (older values from an NFC scan) and [current] (the newest value) and returns
+     * how many values were stored. [current] goes through the five-minute filter. History is only
+     * kept when it is not close to a value that is already stored. Call under [mutex].
+     */
+    private suspend fun storeReadings(sensor: Libre2Sensor, history: List<Libre2Reading>, current: Libre2Reading?, sensorInsertionTime: Long?): Int {
+        val filter = filterOf(sensor)
+        val newest = current?.let { filter.offer(it) }
+        newest?.let { last ->
             _statuses.update { statuses ->
                 val status = statuses[sensor.serial] ?: Libre2SensorStatus()
                 if ((status.reading?.timestamp ?: 0) <= last.timestamp) statuses + (sensor.serial to status.copy(reading = last)) else statuses
             }
         }
-        if (!active || (readings.isEmpty() && sensorInsertionTime == null)) return 0
+        if (!active || (history.isEmpty() && newest == null && sensorInsertionTime == null)) return 0
         try {
-            val existing = if (readings.isEmpty()) emptyList() else persistenceLayer.getBgReadingsDataFromTimeToTime(
-                readings.minOf { it.timestamp } - Libre2Readings.MIN_SPACING_MS,
-                readings.maxOf { it.timestamp } + Libre2Readings.MIN_SPACING_MS,
+            val all = history + listOfNotNull(newest)
+            val existing = if (all.isEmpty()) emptyList() else persistenceLayer.getBgReadingsDataFromTimeToTime(
+                all.minOf { it.timestamp } - Libre2FiveMinuteFilter.BACKFILL_GAP_MS,
+                all.maxOf { it.timestamp } + Libre2FiveMinuteFilter.BACKFILL_GAP_MS,
                 true
-            )
-            val spaced = Libre2Readings.spaced(readings, existing.map { it.timestamp })
+            ).map { it.timestamp }
+            val readings = filter.backfill(history, existing + listOfNotNull(newest?.timestamp)) + listOfNotNull(newest)
+            val spaced = Libre2Readings.spaced(readings, existing)
             if (spaced.size != readings.size)
                 aapsLogger.debug(LTag.BGSOURCE, "Libre2: ${sensor.serial} skipped ${readings.size - spaced.size} duplicate or closely spaced values")
             val values = spaced.map {
