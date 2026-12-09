@@ -24,7 +24,7 @@ import app.aaps.ui.compose.overview.chips.IobUiState
 import app.aaps.ui.compose.overview.chips.ProfileChip
 import app.aaps.ui.compose.overview.chips.RunningModeChip
 import app.aaps.ui.compose.overview.chips.SensitivityUiState
-import app.aaps.ui.compose.overview.chips.TbrChip
+import app.aaps.ui.compose.overview.chips.TrioTbrChip
 import app.aaps.ui.compose.overview.chips.TempTargetChip
 
 /**
@@ -91,7 +91,7 @@ fun OverviewChipsColumn(
             cobUiState = cobUiState,
             onIobChipClick = onIobChipClick
         )
-        SensitivityChipBlock(
+        TrioSensitivityChipBlock(
             state = sensitivityUiState,
             modifier = Modifier.fillMaxWidth()
         )
@@ -163,7 +163,7 @@ private fun NarrowChips(
                 enabled = commandsAllowed && LocalClientRole.current.allows(ElementType.TEMP_TARGET_MANAGEMENT.role)
             )
         }
-        TbrChip(
+        TrioTbrChip(
             state = tbrState,
             text = tbrText,
             progress = tbrProgress,

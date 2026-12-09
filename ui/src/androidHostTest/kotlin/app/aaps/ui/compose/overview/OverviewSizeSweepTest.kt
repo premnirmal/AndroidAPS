@@ -175,7 +175,7 @@ class OverviewSizeSweepTest {
             },
             runningMode = RM.Mode.CLOSED_LOOP, runningModeText = RM_TEXT,
             runningModeRemaining = "",
-            tbrState = TbrState.NONE, smbState = SmbState.ON, isSimpleMode = false, calcProgress = 100,
+            smbState = SmbState.ON, isSimpleMode = false, calcProgress = 100,
             graphViewModel = viewModels.graphViewModel, chipsViewModel = viewModels.chipsViewModel,
             manageViewModel = viewModels.manageViewModel, statusViewModel = status,
             statusLightsDef = PreferenceSubScreenDef(key = "statuslights", titleResId = CoreUiR.string.statuslights),

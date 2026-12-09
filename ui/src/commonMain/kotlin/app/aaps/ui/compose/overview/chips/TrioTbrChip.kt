@@ -15,7 +15,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.semantics
@@ -28,20 +27,19 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalAapsScale
-import app.aaps.core.ui.compose.icons.IcNoTbr
-import app.aaps.core.ui.compose.icons.IcTbrHigh
-import app.aaps.core.ui.compose.icons.IcTbrLow
 import app.aaps.core.ui.compose.navigation.label
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.core.ui.compose.stringResourceOrNull
 
 /**
- * @see TbrChipHighPreview
- * @see TbrChipLowPreview
- * @see TbrChipNonePreview
+ * The TBR chip of the trio screen. The overview of the other mode shows the insulin-now chip instead.
+ *
+ * @see TrioTbrChipHighPreview
+ * @see TrioTbrChipLowPreview
+ * @see TrioTbrChipNonePreview
  */
 @Composable
-fun TbrChip(
+fun TrioTbrChip(
     state: TbrState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -106,10 +104,4 @@ private fun TbrState.toDescription(): TextRef = when (this) {
     TbrState.HIGH -> CoreUiStrings.tbr_state_above_profile
     TbrState.LOW  -> CoreUiStrings.tbr_state_below_profile
     TbrState.NONE -> CoreUiStrings.tbr_state_none
-}
-
-internal fun TbrState.toIcon(): ImageVector = when (this) {
-    TbrState.HIGH -> IcTbrHigh
-    TbrState.LOW  -> IcTbrLow
-    TbrState.NONE -> IcNoTbr
 }

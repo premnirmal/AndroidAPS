@@ -28,13 +28,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TT
-import app.aaps.core.interfaces.overview.graph.TbrState
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalConfig
 import app.aaps.core.ui.compose.navigation.NavigationRequest
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.ui.compose.main.TempTargetChipState
+import app.aaps.ui.compose.overview.chips.InsulinNowUiState
 import app.aaps.ui.compose.manageSheet.ManageViewModel
 import app.aaps.ui.compose.overview.aapsClient.AapsClientStatusCard
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
@@ -58,6 +58,7 @@ fun OverviewScreenTablet(
     profileProgress: Float,
     profileSceneManaged: Boolean = false,
     tempTargetText: String,
+    tempTargetShortText: String = "",
     tempTargetState: TempTargetChipState,
     tempTargetProgress: Float,
     tempTargetReason: TT.Reason?,
@@ -66,9 +67,7 @@ fun OverviewScreenTablet(
     runningModeText: String,
     runningModeRemaining: String,
     runningModeSceneManaged: Boolean = false,
-    tbrState: TbrState,
-    tbrText: String = "",
-    tbrProgress: Float = 0f,
+    insulinNow: InsulinNowUiState = InsulinNowUiState(),
     smbState: SmbState,
     isSimpleMode: Boolean,
     graphViewModel: GraphViewModel,
@@ -161,13 +160,12 @@ fun OverviewScreenTablet(
                         profileProgress = profileProgress,
                         profileSceneManaged = profileSceneManaged,
                         tempTargetText = tempTargetText,
+                        tempTargetShortText = tempTargetShortText,
                         tempTargetState = tempTargetState,
                         tempTargetProgress = tempTargetProgress,
                         tempTargetReason = tempTargetReason,
                         tempTargetSceneManaged = tempTargetSceneManaged,
-                        tbrState = tbrState,
-                        tbrText = tbrText,
-                        tbrProgress = tbrProgress,
+                        insulinNow = insulinNow,
                         iobUiState = iobUiState,
                         cobUiState = cobUiState,
                         sensitivityUiState = sensitivityUiState,
@@ -192,7 +190,8 @@ fun OverviewScreenTablet(
                                 timeAgoText = bgInfoState.timeAgoText,
                                 modifier = Modifier.clickable(onClick = onBgSourceClick),
                                 showTimeAgo = false,
-                                updateProgress = updateProgressOf(calcProgress)
+                                updateProgress = updateProgressOf(calcProgress),
+                                ringArc = bgRingArc(runningMode)
                             )
                         }
                     )

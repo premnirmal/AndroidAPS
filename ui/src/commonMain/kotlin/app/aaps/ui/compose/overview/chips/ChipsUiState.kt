@@ -28,6 +28,15 @@ data class CobUiState(
     val cobValue: Double = 0.0
 )
 
+/**
+ * @param asText the autosens ratio as text, for the trio screen's sensitivity chip
+ * @param isfFrom the ISF before the autosens change, for the trio screen's sensitivity chip
+ * @param isfTo the ISF after the autosens change, for the trio screen's sensitivity chip
+ * @param isfStep whether the ISF went up, down or stayed, for the trio screen's sensitivity chip
+ * @param dialogText the numbers for the chip's dialog, one per line
+ * @param ratio the last autosens ratio, 1.0 when unknown: the chip's words come from it
+ * @param isVariableIsf the algorithm uses a variable ISF (Dynamic ISF): the dialog says it changes with BG
+ */
 @Immutable
 data class SensitivityUiState(
     val asText: String = "",
@@ -37,5 +46,6 @@ data class SensitivityUiState(
     val dialogText: String = "",
     val ratio: Double = 1.0,
     val isEnabled: Boolean = true,
-    val hasData: Boolean = false
+    val hasData: Boolean = false,
+    val isVariableIsf: Boolean = false
 )

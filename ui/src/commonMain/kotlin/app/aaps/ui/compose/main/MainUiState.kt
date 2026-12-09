@@ -6,6 +6,7 @@ import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.overview.graph.TbrState
 import app.aaps.ui.compose.overview.SmbState
+import app.aaps.ui.compose.overview.chips.InsulinNowUiState
 
 /**
  * State of the TempTarget chip in Overview
@@ -47,13 +48,15 @@ data class MainUiState(
     val algorithmReasoning: String? = null,
     // Why the last loop run stopped early (pump busy, no profile, ...). Null when the loop ran through.
     val loopStoppedReason: String? = null,
-    // Running TBR state for chip (HIGH / LOW / NONE)
+    // Running TBR state for the trio screen's TBR chip (HIGH / LOW / NONE)
     val tbrState: TbrState = TbrState.NONE,
     /** The TBR as a share of the profile basal, e.g. "140%", empty with no TBR */
     val tbrText: String = "",
     /** Share of the TBR's time that has passed, 0 with no end */
     val tbrProgress: Float = 0f,
-    /** SMB on, off, or on but not allowed now: the small triangle on the closed-loop icon in the pill */
+    /** What the loop does with insulin now: the sign, the temp basal and the SMB of the last loop run */
+    val insulinNow: InsulinNowUiState = InsulinNowUiState(),
+    /** SMB on, off, or on but not allowed now: the small triangle at the running-mode arrow's tail */
     val smbState: SmbState = SmbState.OFF,
     val pumpEndTimeMillis: Long? = null,
     val reservoirUnits: Double? = null,

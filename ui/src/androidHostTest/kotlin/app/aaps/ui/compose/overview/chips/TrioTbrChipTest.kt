@@ -19,7 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
-class TbrChipTest {
+class TrioTbrChipTest {
 
     @get:Rule
     val compose = createComposeRule()
@@ -28,7 +28,7 @@ class TbrChipTest {
     fun rendersHighState() {
         compose.setContent {
             MaterialTheme {
-                TbrChip(state = TbrState.HIGH, onClick = {}, modifier = Modifier.testTag("tbrChip"))
+                TrioTbrChip(state = TbrState.HIGH, onClick = {}, modifier = Modifier.testTag("tbrChip"))
             }
         }
 
@@ -39,7 +39,7 @@ class TbrChipTest {
     fun rendersNoneState() {
         compose.setContent {
             MaterialTheme {
-                TbrChip(state = TbrState.NONE, onClick = {}, modifier = Modifier.testTag("tbrChip"))
+                TrioTbrChip(state = TbrState.NONE, onClick = {}, modifier = Modifier.testTag("tbrChip"))
             }
         }
 
@@ -51,7 +51,7 @@ class TbrChipTest {
         var clicks = 0
         compose.setContent {
             MaterialTheme {
-                TbrChip(state = TbrState.LOW, onClick = { clicks++ }, modifier = Modifier.testTag("tbrChip"))
+                TrioTbrChip(state = TbrState.LOW, onClick = { clicks++ }, modifier = Modifier.testTag("tbrChip"))
             }
         }
 
