@@ -18,6 +18,7 @@ import app.aaps.core.interfaces.alerts.EatReminder
 import app.aaps.core.interfaces.alerts.EatReminderAction
 import app.aaps.core.interfaces.alerts.EatReminderState
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.SmbSwitch
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.BatchAction
 import app.aaps.core.interfaces.bolus.BatchExecutor
@@ -173,7 +174,8 @@ class MainViewModel(
     private val appScope: CoroutineScope,
     private val eatReminder: EatReminder,
     private val clientControlDispatcher: ClientControlActionDispatcher,
-    private val constraintsChecker: ConstraintsChecker
+    private val constraintsChecker: ConstraintsChecker,
+    private val smbSwitch: SmbSwitch
 ) : ViewModel() {
 
     private val trioOverviewData = TrioOverviewData(
@@ -406,13 +408,13 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TempTargetUiState())
 
     /**
-     * SMB as the overview shows it. On in the preferences is not enough: a constraint can stop it, for
-     * example an objective not reached yet, open loop or a pump without SMB, and then the triangle is only
-     * an outline. Asked again with every chip update, so also every 30 seconds. A client does not loop, so
-     * its own constraints say nothing about the master: there only the preference counts.
+     * SMB as the overview shows it. Switched on is not enough: a constraint can stop it, for example an
+     * objective not reached yet, open loop or a pump without SMB, and then the triangle is only an outline.
+     * Asked again with every chip update, so also every 30 seconds. A client does not loop, so its own
+     * constraints say nothing about the master: there only the switch counts.
      */
-    private suspend fun smbState(enabledInPreferences: Boolean): SmbState = when {
-        !enabledInPreferences                         -> SmbState.OFF
+    private suspend fun smbState(switchedOn: Boolean): SmbState = when {
+        !switchedOn                                   -> SmbState.OFF
         !config.APS                                   -> SmbState.ON
         constraintsChecker.isSMBModeEnabled().value() -> SmbState.ON
         else                                          -> SmbState.BLOCKED
@@ -423,8 +425,9 @@ class MainViewModel(
         preferences.observe(BooleanKey.GeneralSimpleMode)
             .onEach { simple -> _eventState.update { it.copy(isSimpleMode = simple) } }
             .launchIn(viewModelScope)
-        preferences.observe(BooleanKey.ApsUseSmb)
-            .onEach { smb -> _eventState.update { it.copy(smbEnabled = smb) } }
+        // The switch in force: a running scene can set it, the checkbox otherwise
+        smbSwitch.observe()
+            .onEach { smb -> _eventState.update { it.copy(smbEnabled = smb.isOn) } }
             .launchIn(viewModelScope)
         trioOverviewData.refreshTimeInRangeToday()
         calcProgressFlow
@@ -1197,7 +1200,7 @@ class MainViewModel(
         val activeState = activeSceneManager.getActiveState() ?: return@launch
         // Same title and body as the Scenes screen: the question, then what ending the scene undoes.
         val title = rh.gs(CoreUiStrings.scene_confirm_deactivate, activeState.scene.name)
-        val message = activeState.revertSummaries(rh).joinToString("\n") { "• $it" }
+        val message = activeState.revertSummaries(rh, preferences.get(BooleanKey.ApsUseSmb)).joinToString("\n") { "• $it" }
         // When the scene chains to a runnable follow-up, "Skip to <Next>" becomes the primary
         // action and "End Scene" the alternative — the chain represents the user's pre-declared
         // intent for what happens next, so it's the recommended path on early end. On master,
