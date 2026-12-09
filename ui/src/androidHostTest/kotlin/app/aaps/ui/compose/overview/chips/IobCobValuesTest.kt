@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.overview.chips
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.R as InterfacesR
+import app.aaps.core.ui.R as CoreUiR
 import app.aaps.ui.compose.testing.AapsScreenFixture
 import app.aaps.ui.compose.testing.textProblemOf
 import com.google.common.truth.Truth.assertThat
@@ -28,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -47,6 +51,11 @@ class IobCobValuesTest {
     val compose = createComposeRule()
 
     private val screen = AapsScreenFixture()
+
+    // From the resources, not typed here: the "g" and the space before it belong to the translation
+    private val context: Context by lazy { RuntimeEnvironment.getApplication() }
+    private val carbs45Required by lazy { context.getString(CoreUiR.string.carbs_required_amount, context.getString(InterfacesR.string.format_carbs, 45)) }
+    private val carbs50Later by lazy { context.getString(CoreUiR.string.carbs_later_amount, context.getString(InterfacesR.string.format_carbs, 50)) }
 
     private fun setValues(carbsReq: Int = 0, futureCarbs: Int = 0, stacked: Boolean = true, onIobClick: () -> Unit = {}) {
         compose.setContent {
@@ -86,10 +95,10 @@ class IobCobValuesTest {
     @Test
     fun theCarbsAskedForTakeThePlaceOfTheCobNameAndAreReadWithIt() {
         setValues(carbsReq = 45)
-        compose.onNodeWithText("45 g required", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(carbs45Required, useUnmergedTree = true).assertIsDisplayed()
         compose.onAllNodesWithText("COB", useUnmergedTree = true).assertCountEquals(0)
         // Read as one sentence, with the name that is not shown
-        compose.onNodeWithContentDescription("COB: 12 g 45 g required").assertExists()
+        compose.onNodeWithContentDescription("COB: 12 g $carbs45Required").assertExists()
     }
 
     /**
@@ -99,20 +108,20 @@ class IobCobValuesTest {
     @Test
     fun theCarbsForLaterTakeThePlaceOfTheCobNameAndAreReadWithIt() {
         setValues(futureCarbs = 50)
-        compose.onNodeWithText("50 g later", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(carbs50Later, useUnmergedTree = true).assertIsDisplayed()
         compose.onAllNodesWithText("COB", useUnmergedTree = true).assertCountEquals(0)
         compose.onAllNodesWithText("12 g", useUnmergedTree = true).assertCountEquals(1)
         compose.onAllNodesWithText("(", substring = true, useUnmergedTree = true).assertCountEquals(0)
-        compose.onNodeWithContentDescription("COB: 12 g 50 g later").assertExists()
+        compose.onNodeWithContentDescription("COB: 12 g $carbs50Later").assertExists()
     }
 
     /** The carbs asked for are what to do now, so they win the place; the carbs for later are still read. */
     @Test
     fun theCarbsAskedForWinOverTheCarbsForLater() {
         setValues(carbsReq = 45, futureCarbs = 50)
-        compose.onNodeWithText("45 g required", useUnmergedTree = true).assertIsDisplayed()
-        compose.onAllNodesWithText("50 g later", useUnmergedTree = true).assertCountEquals(0)
-        compose.onNodeWithContentDescription("COB: 12 g 50 g later 45 g required").assertExists()
+        compose.onNodeWithText(carbs45Required, useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText(carbs50Later, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("COB: 12 g $carbs50Later $carbs45Required").assertExists()
     }
 
     @Test
@@ -130,7 +139,7 @@ class IobCobValuesTest {
         val cobTop = compose.onNodeWithText("12 g", useUnmergedTree = true).getBoundsInRoot().top
         assertThat(cobTop).isEqualTo(iobTop)
         compose.onNode(hasText("IOB") and hasText("1.20 U")).assertExists()
-        compose.onNodeWithContentDescription("COB: 12 g 45 g required").assertExists()
+        compose.onNodeWithContentDescription("COB: 12 g $carbs45Required").assertExists()
     }
 
     /**
@@ -146,7 +155,7 @@ class IobCobValuesTest {
             screen.Content {
                 name = valueTextSizes().first().name
                 stepAbove = MaterialTheme.typography.titleMedium
-                for (width in listOf(400.dp, 80.dp, 20.dp)) looks += cobNoteLook("45 g required", width, labelHeight = 30.dp, nameStyle = name)
+                for (width in listOf(400.dp, 80.dp, 20.dp)) looks += cobNoteLook(carbs45Required, width, labelHeight = 30.dp, nameStyle = name)
             }
         }
         compose.waitForIdle()

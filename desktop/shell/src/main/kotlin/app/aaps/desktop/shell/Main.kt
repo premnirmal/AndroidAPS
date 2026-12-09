@@ -540,7 +540,7 @@ private fun AapsDesktopApp(graph: DesktopAppGraph, appIcon: Painter) {
                             runningModeText = state.runningModeText,
                             runningModeRemaining = state.runningModeRemaining,
                             runningModeRecordId = state.runningModeRecordId,
-                            tbrState = state.tbrState,
+                            insulinNow = state.insulinNow,
                             smbState = state.smbState,
                             isSimpleMode = state.isSimpleMode,
                             calcProgress = calcProgress,

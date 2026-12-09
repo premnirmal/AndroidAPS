@@ -13,7 +13,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.aaps.core.interfaces.resources.TextRefIdRegistry
+import app.aaps.ui.UiStringIds
 import com.google.common.truth.Truth.assertThat
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,12 @@ class InsulinNowChipTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    // The chip reads its strings by key. Register them here, or the test passes only when another test did it first.
+    @Before
+    fun setUp() {
+        TextRefIdRegistry.register("ui") { name -> UiStringIds.idOf(name) }
+    }
 
     private fun setChip(direction: InsulinDirection, rate: String, smb: String = "", onClick: () -> Unit = {}) {
         compose.setContent {

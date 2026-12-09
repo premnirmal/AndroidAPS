@@ -92,12 +92,15 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -219,6 +222,12 @@ internal class MainViewModelTest {
         // toolbar when the scheduler runs the deferred collectors, and an unstubbed isValid (false)
         // would then remove every action from the saved toolbar.
         whenever(quickLaunchResolver.isValid(any())).thenReturn(true)
+        // The view model listens to these bus events. A mock returns null for them, and merge() then fails.
+        whenever(rxBus.toFlow(any<KClass<Event>>())).thenReturn(emptyFlow())
+        // The sensor info of the Trio overview listens to these. A mock returns null for them.
+        whenever(persistenceLayer.observeChanges(TE::class)).thenReturn(emptyFlow())
+        whenever(persistenceLayer.observeChanges(GV::class)).thenReturn(emptyFlow())
+        whenever(persistenceLayer.databaseClearedFlow).thenReturn(emptyFlow())
 
         sut = createViewModel()
     }
@@ -241,10 +250,16 @@ internal class MainViewModelTest {
         val constraint = mock<Constraint<Boolean>>()
         whenever(constraint.value()).thenReturn(allowed)
         whenever { constraintsChecker.isSMBModeEnabled() }.thenReturn(constraint)
+        // Stop the view model from setUp first. Its ticker runs on the same test scheduler.
+        sut.viewModelScope.cancel()
         sut = createViewModel()
         backgroundScope.launch { sut.uiState.collect {} }
         runCurrent()
-        return sut.uiState.value.smbState
+        val smbState = sut.uiState.value.smbState
+        // The chip state starts eagerly and has a 30 s ticker. Stop it here: runTest waits for idle at
+        // its end, and with a ticker still running that never comes and the heap fills up.
+        sut.viewModelScope.cancel()
+        return smbState
     }
 
     @Test

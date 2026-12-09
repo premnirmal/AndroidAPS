@@ -9,6 +9,8 @@ import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.core.interfaces.resources.TextRefIdRegistry
+import app.aaps.core.interfaces.R as InterfacesR
+import app.aaps.core.ui.R as CoreUiR
 import app.aaps.ui.UiStringIds
 import app.aaps.ui.compose.overview.chips.CobUiState
 import app.aaps.ui.compose.overview.chips.IobUiState
@@ -18,6 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -101,6 +104,9 @@ class DialogStatusBarTest {
             }
         }
 
-        compose.onNodeWithText("12 g (50 g)", useUnmergedTree = true).assertIsDisplayed()
+        // From the resources, not typed here: the "g" and the space before it belong to the translation
+        val context = RuntimeEnvironment.getApplication()
+        val expected = context.getString(CoreUiR.string.cob_with_future_carbs, "12 g", context.getString(InterfacesR.string.format_carbs, 50))
+        compose.onNodeWithText(expected, useUnmergedTree = true).assertIsDisplayed()
     }
 }
