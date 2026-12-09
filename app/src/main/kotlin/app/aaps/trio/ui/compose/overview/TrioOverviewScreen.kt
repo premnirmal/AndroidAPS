@@ -609,8 +609,8 @@ private fun TrioBgGlow(
 
     val transition = rememberInfiniteTransition(label = "trioBgGlow")
     val glowScale by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.06f,
+        initialValue = 0.97f,
+        targetValue = 1.02f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2_800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -618,8 +618,8 @@ private fun TrioBgGlow(
         label = "trioBgGlowScale"
     )
     val glowOffset by transition.animateFloat(
-        initialValue = -0.1f,
-        targetValue = 0.1f,
+        initialValue = -0.03f,
+        targetValue = 0.03f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 4_600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
