@@ -4,23 +4,25 @@ import app.aaps.core.data.model.TrendArrow
 import kotlin.math.abs
 
 /**
- * Turns the one-minute Bluetooth values into one value every five minutes, the same way the Trio
- * iOS app (LibreTransmitter) does for a Libre 2 that is connected directly:
+ * Decides which of the one-minute Bluetooth values are stored, for the reading interval setting
+ * (`Libre2IntKey.ReadingInterval`, 1 to 5 minutes):
  *
- * - A value is stored only when at least [MIN_INTERVAL_MS] (4.5 minutes) have passed since the
- *   last stored value. This gives one value every five minutes.
- * - The value itself is not changed. Trio smooths only once before it stores a value, in its
- *   driver. Here the native algorithm already does that. A second smoothing for the loop only
- *   (Trio "Smooth Glucose") is the smoothing plugin of AAPS, which is also not uploaded.
- * - The trend arrow is made like Trio does it: from the change between the newest value and the
- *   value about 15 minutes before it, in mg/dL per minute, with Trio's limits (see [trendOf]).
+ * - 1 minute: every value is stored as it is, with the sensor's own trend arrow.
+ * - 2 to 5 minutes: a value is stored only when at least the interval minus 30 seconds has passed
+ *   since the last stored value (see [minIntervalMs]). The value itself is not changed: the native
+ *   algorithm already smooths it. The trend arrow is made from the change between the newest value
+ *   and the value about 15 minutes before it, in mg/dL per minute (see [trendOf]). This is the same
+ *   way the Trio iOS app (LibreTransmitter) does it for five-minute values.
  *
- * Nightscout, Health Connect, the loop and the screen all read the stored values, so all of them
- * get the same five-minute values.
+ * The filter sees every value, also at 1 minute, so it has the trend history and the time of the last
+ * stored value when the interval is changed.
+ *
+ * Nightscout, Health Connect, the loop and the screen all read the stored values, so all of them get
+ * the same values.
  *
  * Pure Kotlin and not thread safe: the caller must hold its own lock.
  */
-class Libre2FiveMinuteFilter {
+class Libre2IntervalFilter {
 
     /** The one-minute values of the last 15 minutes, also the ones that are not stored. */
     private val recent = ArrayDeque<Libre2Reading>()
@@ -41,22 +43,21 @@ class Libre2FiveMinuteFilter {
     }
 
     /**
-     * Adds one current value. Returns the value to store, with Trio's trend arrow, or null when the
-     * last stored value is less than 4.5 minutes old.
+     * Adds one current value. Returns the value to store, or null when the last stored value is too
+     * new for [intervalMinutes].
      */
-    fun offer(reading: Libre2Reading): Libre2Reading? {
+    fun offer(reading: Libre2Reading, intervalMinutes: Int): Libre2Reading? {
         if (recent.none { it.timestamp == reading.timestamp }) recent.addLast(reading)
         // Keep only the window that the trend needs.
         recent.removeAll { it.timestamp < reading.timestamp - TREND_WINDOW_MS || it.timestamp > reading.timestamp }
-        if (reading.timestamp - lastStored < MIN_INTERVAL_MS) return null
+        if (reading.timestamp - lastStored < minIntervalMs(intervalMinutes)) return null
         lastStored = reading.timestamp
-        return reading.copy(trend = trendFor(reading))
+        return if (intervalMinutes <= 1) reading else reading.copy(trend = trendFor(reading))
     }
 
     /**
-     * Trio compares the newest value with the oldest one of the last 15 minutes. When there is not
-     * yet enough history (for example just after a restart), the native trend of [newest] is kept,
-     * because Trio always has 15 minutes of values in every Bluetooth packet.
+     * Compares the newest value with the oldest one of the last 15 minutes. When there is not yet
+     * enough history (for example just after a restart), the native trend of [newest] is kept.
      */
     private fun trendFor(newest: Libre2Reading): TrendArrow {
         val oldest = recent.minByOrNull { it.timestamp } ?: return newest.trend
@@ -67,12 +68,15 @@ class Libre2FiveMinuteFilter {
 
     /**
      * Older values (from an NFC scan) are only kept when they are not close to a value that is
-     * already stored, like Trio does for back filled values. [stored] are the times of the stored values.
+     * already stored (see [backfillGapMs]). At 1 minute all of them are kept. [stored] are the times
+     * of the stored values.
      */
-    fun backfill(readings: List<Libre2Reading>, stored: List<Long>): List<Libre2Reading> {
+    fun backfill(readings: List<Libre2Reading>, stored: List<Long>, intervalMinutes: Int): List<Libre2Reading> {
+        val gap = backfillGapMs(intervalMinutes)
+        if (gap <= 0) return readings
         val kept = mutableListOf<Long>().apply { addAll(stored) }
         return readings.filter { reading ->
-            val far = kept.none { abs(it - reading.timestamp) < BACKFILL_GAP_MS }
+            val far = kept.none { abs(it - reading.timestamp) < gap }
             if (far) kept += reading.timestamp
             far
         }
@@ -80,13 +84,22 @@ class Libre2FiveMinuteFilter {
 
     companion object {
 
-        /** Same as Trio: a new value is used only 4.5 minutes after the last one. */
-        const val MIN_INTERVAL_MS = 270_000L
+        /**
+         * A new value is used only this long after the last stored one: the interval minus 30
+         * seconds, for timing jitter. 30 seconds at 1 minute, 4.5 minutes at 5 minutes.
+         */
+        fun minIntervalMs(intervalMinutes: Int): Long = intervalMinutes.coerceAtLeast(1) * 60_000L - 30_000L
 
-        /** Same as Trio: a back filled value must be at least 3.5 minutes away from a stored one. */
-        const val BACKFILL_GAP_MS = 210_000L
+        /**
+         * A back filled value must be at least this far away from a stored one: one minute less than
+         * [minIntervalMs]. 0 (keep all) at 1 minute, 3.5 minutes at 5 minutes.
+         */
+        fun backfillGapMs(intervalMinutes: Int): Long = (minIntervalMs(intervalMinutes) - 60_000L).coerceAtLeast(0L)
 
-        /** Trio's oldest trend point is 15 minutes old. 30 seconds are added for timing jitter. */
+        /** The largest back fill gap, for reading the stored values around back filled ones. */
+        const val MAX_BACKFILL_GAP_MS = 210_000L
+
+        /** The oldest trend point is 15 minutes old. 30 seconds are added for timing jitter. */
         const val TREND_WINDOW_MS = 930_000L
 
         /** With less history than this, the native trend is used. */
