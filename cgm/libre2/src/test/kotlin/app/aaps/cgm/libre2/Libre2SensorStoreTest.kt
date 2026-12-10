@@ -102,4 +102,26 @@ class Libre2SensorStoreTest {
         assertThat(File(files, "state.bin").exists()).isFalse()
         assertThat(store().loadAll()).containsExactly(first, second)
     }
+
+    @Test
+    fun samePairingIsTrueOnlyForTheSameAddressCodeAndProvisioning() {
+        val gen2 = Libre2Sensor(
+            uid = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8),
+            info = ByteArray(6),
+            generation = 2,
+            serial = "3QKE7HNJM28",
+            address = "FF:0B:0A:03:02:01",
+            provisioning = ByteArray(12) { it.toByte() }
+        )
+        // Other values, such as the unlock count or the sensor state, do not change the pairing.
+        assertThat(gen2.samePairing(gen2.copy(unlockCount = 5, sensorState = 3, provisioning = ByteArray(12) { it.toByte() }))).isTrue()
+        // A new NFC pairing of a Libre 2 Plus gives new provisioning, often with the same address.
+        assertThat(gen2.samePairing(gen2.copy(provisioning = ByteArray(12) { (it + 1).toByte() }))).isFalse()
+        assertThat(gen2.samePairing(gen2.copy(address = null))).isFalse()
+
+        val gen1 = gen2.copy(generation = 1, provisioning = null, enableCode = 100)
+        assertThat(gen1.samePairing(gen1.copy(unlockCount = 7))).isTrue()
+        // A new NFC pairing of a Libre 2 gives a new enable code.
+        assertThat(gen1.samePairing(gen1.copy(enableCode = 200))).isFalse()
+    }
 }

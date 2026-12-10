@@ -35,8 +35,12 @@ interface Libre2BleListener {
     /** A full 46 byte frame. [plaintext] is true when it is already decrypted (gen 2). */
     fun onFrame(sensor: Libre2Sensor, frame: ByteArray, plaintext: Boolean)
 
-    /** The sensor hung up (status 19) right after data was switched on and before any frame. Its pairing is probably lost. */
-    fun onPairingLost(sensor: Libre2Sensor)
+    /**
+     * The sensor hung up (status 19) right after data was switched on and before any frame, or
+     * refused the unlock twice. Its pairing is probably lost. [link] is the link that reports it and
+     * [sensor] is the pairing that link used. Both can be old when an NFC scan paired the sensor again.
+     */
+    fun onPairingLost(link: Libre2BleManager, sensor: Libre2Sensor)
 }
 
 /**
@@ -75,6 +79,9 @@ class Libre2BleManager(
     private var justEnabledData = false
     private var unlockFailures = 0
 
+    /** Set by [close] at once, not on the handler thread. A closed link does not call the listener any more. */
+    @Volatile private var closed = false
+
     private val frame = ByteArray(FRAME_BYTES)
     private var have20 = false
     private var have18 = false
@@ -92,7 +99,12 @@ class Libre2BleManager(
         startScan()
     }
 
-    fun close() = handler.post {
+    fun close() {
+        closed = true
+        handler.post(::closeInternal)
+    }
+
+    private fun closeInternal() {
         stopInternal()
         sensor = null
         _state.value = Libre2ConnectionState.IDLE
@@ -227,7 +239,7 @@ class Libre2BleManager(
                         justEnabledData = false
                         // Same as Juggluco resetbluetooth: stop and wait for an NFC scan to pair again.
                         aapsLogger.debug(LTag.BGSOURCE, "Libre2 BLE: pairing lost (unlock failures=$unlockFailures, status=$status)")
-                        sensor?.let { listener.onPairingLost(it) }
+                        if (!closed) sensor?.let { listener.onPairingLost(this@Libre2BleManager, it) }
                         return@post
                     }
                     // The sensor advertises only for a short time, so connect again at once.
@@ -253,7 +265,7 @@ class Libre2BleManager(
                     phase = Phase.GEN2_NOTIFY_LOGIN
                     if (!enableNotify(g, login)) dropConnection("notify login")
                 } else {
-                    val payload = listener.gen1UnlockPayload(target)
+                    val payload = if (closed) null else listener.gen1UnlockPayload(target)
                     if (payload == null) {
                         dropConnection("no unlock payload")
                         return@post
@@ -399,6 +411,7 @@ class Libre2BleManager(
     }
 
     private fun handleFrame(raw: ByteArray) {
+        if (closed) return
         val target = sensor ?: return
         val gen2 = target.generation == 2
         val plain = if (gen2) Libre2Gen2.decryptBle(session, raw) else raw

@@ -269,12 +269,25 @@ class Libre2Manager(
         return Libre2Native.streamingUnlockPayload(current.uid, current.info, current.enableCode, count)
     }
 
-    override fun onPairingLost(sensor: Libre2Sensor) {
+    override fun onPairingLost(link: Libre2BleManager, sensor: Libre2Sensor) {
         scope.launch {
             mutex.withLock {
-                // No address means streaming is off. The next NFC scan pairs the sensor again.
-                synchronized(sensorLock) {
-                    _sensors.value.find { it.sameSensor(sensor.uid) }?.let { saveSensor(it.copy(address = null)) }
+                // The report waits for the lock, and an NFC scan holds it. The scan can pair the sensor
+                // again and start a new link. Then this report is about the old pairing: keep the new one.
+                if (links[sensor.serial]?.ble !== link) {
+                    aapsLogger.debug(LTag.BGSOURCE, "Libre2: ${sensor.serial} pairing lost on an old link, ignored")
+                    return@withLock
+                }
+                val cleared = synchronized(sensorLock) {
+                    val current = _sensors.value.find { it.sameSensor(sensor.uid) } ?: return@synchronized false
+                    if (!current.samePairing(sensor)) return@synchronized false
+                    // No address means streaming is off. The next NFC scan pairs the sensor again.
+                    saveSensor(current.copy(address = null))
+                    true
+                }
+                if (!cleared) {
+                    aapsLogger.debug(LTag.BGSOURCE, "Libre2: ${sensor.serial} pairing lost for an old pairing, ignored")
+                    return@withLock
                 }
                 closeLink(sensor.serial)
             }

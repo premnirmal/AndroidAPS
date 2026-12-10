@@ -37,6 +37,14 @@ data class Libre2Sensor(
 
     fun sameSensor(otherUid: ByteArray): Boolean = uid.contentEquals(otherUid)
 
+    /**
+     * True when [other] has the same Bluetooth pairing: the same address, enable code and
+     * provisioning. A new pairing by NFC changes the enable code (gen 1) or the provisioning (gen 2).
+     */
+    fun samePairing(other: Libre2Sensor): Boolean =
+        address == other.address && enableCode == other.enableCode &&
+            (provisioning?.contentEquals(other.provisioning) ?: (other.provisioning == null))
+
     override fun equals(other: Any?): Boolean =
         other is Libre2Sensor && uid.contentEquals(other.uid) && info.contentEquals(other.info) && generation == other.generation &&
             serial == other.serial && start == other.start && warmupMinutes == other.warmupMinutes && wearMinutes == other.wearMinutes &&
