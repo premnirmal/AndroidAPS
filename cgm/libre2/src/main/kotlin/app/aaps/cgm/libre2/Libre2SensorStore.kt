@@ -38,6 +38,13 @@ data class Libre2Sensor(
     fun sameSensor(otherUid: ByteArray): Boolean = uid.contentEquals(otherUid)
 
     /**
+     * Time after which the Bluetooth link is stopped: the end of wear plus [LINK_END_MARGIN_MS].
+     * Null when the start is not known yet. Without this, the link of an ended sensor waits for it
+     * forever, because a streaming sensor does not tell us that it has ended.
+     */
+    fun linkEndMillis(): Long? = start.takeIf { it > 0 }?.let { Libre2Readings.startMillis(it) + wearMinutes * 60_000L + LINK_END_MARGIN_MS }
+
+    /**
      * True when [other] has the same Bluetooth pairing: the same address, enable code and
      * provisioning. A new pairing by NFC changes the enable code (gen 1) or the provisioning (gen 2).
      */
@@ -52,6 +59,16 @@ data class Libre2Sensor(
             (provisioning?.contentEquals(other.provisioning) ?: (other.provisioning == null)) && sensorState == other.sensorState
 
     override fun hashCode(): Int = uid.contentHashCode() * 31 + start.hashCode()
+
+    companion object {
+
+        /**
+         * Extra time after the end of wear before the link is stopped. Large on purpose: stopping too
+         * early would cut off real values (for example when the phone clock was wrong at the scan),
+         * while waiting a few more hours costs almost nothing.
+         */
+        const val LINK_END_MARGIN_MS = 12 * 60 * 60 * 1000L
+    }
 }
 
 /**

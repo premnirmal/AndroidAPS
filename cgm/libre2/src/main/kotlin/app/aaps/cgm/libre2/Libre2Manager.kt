@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,7 +77,7 @@ class Libre2Manager(
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val mutex = Mutex()
     private val nfc = Libre2Nfc(aapsLogger)
-    private data class Link(val ble: Libre2BleManager, val observer: Job)
+    private data class Link(val ble: Libre2BleManager, val observer: Job, val endWatch: Job)
     private val links = mutableMapOf<String, Link>()
     private val sensorLock = Any()
 
@@ -134,7 +135,8 @@ class Libre2Manager(
 
     private fun startBle() {
         _sensors.value.forEach { sensor ->
-            if (sensor.streamingEnabled && sensor.sensorState in 1..3) {
+            val ended = sensor.linkEndMillis()?.let { dateUtil.now() >= it } == true
+            if (sensor.streamingEnabled && sensor.sensorState in 1..3 && !ended) {
                 if (sensor.serial !in links) {
                     val ble = Libre2BleManager(context.applicationContext, aapsLogger, this)
                     val observer = scope.launch {
@@ -144,7 +146,7 @@ class Libre2Manager(
                             }
                         }
                     }
-                    links[sensor.serial] = Link(ble, observer)
+                    links[sensor.serial] = Link(ble, observer, watchEnd(sensor.serial, ble))
                     ble.connect(sensor)
                 }
             } else {
@@ -153,9 +155,29 @@ class Libre2Manager(
         }
     }
 
+    /**
+     * Stops the link of [serial] when the sensor has ended (see [Libre2Sensor.linkEndMillis]). Reads
+     * the sensor again each time, so a start that becomes known later is used. Each wait is at most
+     * [END_RECHECK_MS], so a change of the phone clock is seen.
+     */
+    private fun watchEnd(serial: String, ble: Libre2BleManager): Job = scope.launch {
+        while (true) {
+            val end = _sensors.value.find { it.serial == serial }?.linkEndMillis()
+            val wait = end?.let { it - dateUtil.now() } ?: END_RECHECK_MS
+            if (end != null && wait <= 0) break
+            delay(wait.coerceAtMost(END_RECHECK_MS))
+        }
+        mutex.withLock {
+            if (links[serial]?.ble !== ble) return@withLock
+            aapsLogger.debug(LTag.BGSOURCE, "Libre2: $serial is past its wear time, Bluetooth stopped")
+            closeLink(serial)
+        }
+    }
+
     private fun closeLink(serial: String) {
         links.remove(serial)?.let {
             it.observer.cancel()
+            it.endWatch.cancel()
             it.ble.close()
         }
         _statuses.update { statuses ->
@@ -390,5 +412,11 @@ class Libre2Manager(
             aapsLogger.error(LTag.BGSOURCE, "Libre2: saving values failed", e)
             throw e
         }
+    }
+
+    companion object {
+
+        /** Longest single wait of the wear-end watch. */
+        private const val END_RECHECK_MS = 60 * 60 * 1000L
     }
 }

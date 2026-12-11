@@ -124,4 +124,17 @@ class Libre2SensorStoreTest {
         // A new NFC pairing of a Libre 2 gives a new enable code.
         assertThat(gen1.samePairing(gen1.copy(enableCode = 200))).isFalse()
     }
+
+    @Test
+    fun linkEndIsWearEndPlusMargin() {
+        val sensor = Libre2Sensor(ByteArray(8), ByteArray(6), 2, "S", start = 500_000_000L, wearMinutes = 15 * 24 * 60)
+
+        assertThat(sensor.linkEndMillis())
+            .isEqualTo(Libre2Readings.startMillis(500_000_000L) + 15 * 24 * 60 * 60_000L + Libre2Sensor.LINK_END_MARGIN_MS)
+    }
+
+    @Test
+    fun linkEndIsUnknownWithoutStart() {
+        assertThat(Libre2Sensor(ByteArray(8), ByteArray(6), 2, "S").linkEndMillis()).isNull()
+    }
 }

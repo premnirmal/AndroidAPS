@@ -46,4 +46,15 @@ class Libre2HealthConnectTest {
         verify(healthConnect, times(1)).isGranted()
         verifyNoInteractions(context)
     }
+
+    @Test
+    fun permissionIsNotAskedForEveryValue() = runTest {
+        val healthConnect = spy(Libre2HealthConnect(context, logger, preferences))
+        whenever(preferences.get(BooleanKey.BgSourceExportToHealthConnect)).thenReturn(true)
+        doReturn(false).whenever(healthConnect).isGranted()
+
+        repeat(5) { healthConnect.write(readings) }
+
+        verify(healthConnect, times(1)).isGranted()
+    }
 }

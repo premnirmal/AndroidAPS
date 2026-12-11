@@ -33,6 +33,14 @@ class Libre2HealthConnect(
 
     private val device = Device(type = Device.TYPE_UNKNOWN, manufacturer = "Abbott", model = "FreeStyle Libre 2")
 
+    /**
+     * Last answer of [isGranted] and when it was checked (0 = never). A value comes every minute,
+     * so asking Health Connect each time costs battery for no gain. A revoked permission is seen
+     * at the next check, or at once when an insert fails with a [SecurityException].
+     */
+    @Volatile private var cachedGranted = false
+    @Volatile private var checkedAt = 0L
+
     fun isAvailable(): Boolean = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
     suspend fun isGranted(): Boolean = try {
@@ -45,7 +53,7 @@ class Libre2HealthConnect(
     }
 
     suspend fun write(readings: List<Libre2Reading>) {
-        if (readings.isEmpty() || !preferences.get(BooleanKey.BgSourceExportToHealthConnect) || !isGranted()) return
+        if (readings.isEmpty() || !preferences.get(BooleanKey.BgSourceExportToHealthConnect) || !isGrantedCached()) return
         try {
             val zone = ZoneId.systemDefault()
             val records = readings.map {
@@ -63,12 +71,30 @@ class Libre2HealthConnect(
             HealthConnectClient.getOrCreate(context).insertRecords(records)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SecurityException) {
+            // Permission was taken away: check again before the next write.
+            checkedAt = 0L
+            aapsLogger.error(LTag.BGSOURCE, "Libre2: Health Connect permission lost", e)
         } catch (e: Exception) {
             aapsLogger.error(LTag.BGSOURCE, "Libre2: Health Connect export failed", e)
         }
     }
 
+    /** [isGranted], but asks Health Connect at most once every [PERMISSION_CHECK_INTERVAL]. */
+    private suspend fun isGrantedCached(): Boolean {
+        val now = System.currentTimeMillis()
+        // A clock set back (now < checkedAt) also checks again.
+        if (checkedAt == 0L || now < checkedAt || now - checkedAt >= PERMISSION_CHECK_INTERVAL) {
+            cachedGranted = isGranted()
+            checkedAt = now
+        }
+        return cachedGranted
+    }
+
     companion object {
+
+        /** A permission granted on the Health Connect screen is used at the latest after this time. */
+        const val PERMISSION_CHECK_INTERVAL = 15 * 60 * 1000L
 
         val WRITE_PERMISSION: String = HealthPermission.getWritePermission(BloodGlucoseRecord::class)
     }
