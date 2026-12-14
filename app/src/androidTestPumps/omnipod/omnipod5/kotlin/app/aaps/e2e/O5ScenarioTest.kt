@@ -2,6 +2,7 @@ package app.aaps.e2e
 
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.aaps.core.interfaces.alerts.CoreAlert
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.rx.events.EventProfileChangeRequested
 import app.aaps.di.testGraphs
@@ -34,6 +35,16 @@ class O5ScenarioTest : AbstractPumpScenarioTest() {
     @Ignore("A pod has no clock and no history: it reports only minutes since its activation and pulses")
     @Test
     override fun aBolusWithThePumpClockOffIsStoredAtItsTime() {
+    }
+
+    @Ignore("A pod is deactivated at its unpair and stops all insulin, so the same pod is never paired again")
+    @Test
+    override fun aPumpPairedAgainKeepsWhatItRuns() {
+    }
+
+    @Ignore("Acceptance A1: Omnipod alarms are not pump alerts yet; it moves with acceptance v2")
+    @Test
+    override fun anOcclusionIsARingingAlert() {
     }
 
     /**
@@ -88,8 +99,8 @@ class O5ScenarioTest : AbstractPumpScenarioTest() {
         assertWithMessage("basal program of the pod between the two activation steps").that(basalBetweenTheSteps).isNull()
         assertWithMessage("status read").that(scenario.readStatus().success).isTrue()
         scenario.checkStatusShown()
-        scenario.checkNoAlarm(NotificationId.FAILED_UPDATE_PROFILE)
-        scenario.checkNoAlarm(NotificationId.WRONG_PUMP_DATA)
+        scenario.checkNoAlarm(CoreAlert.PROFILE_UPDATE_FAILED)
+        scenario.checkNoCard(NotificationId.WRONG_PUMP_DATA)
     }
 
     private companion object {

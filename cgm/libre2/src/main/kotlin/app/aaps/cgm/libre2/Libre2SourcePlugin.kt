@@ -87,7 +87,6 @@ class Libre2SourcePlugin(
         key = "bg_source_settings",
         title = pluginDescription.pluginName!!,
         items = listOf(
-            BooleanKey.BgSourceUploadToNs,
             BooleanKey.BgSourceExportToHealthConnect.withChangeGuard { enabled ->
                 when {
                     !enabled -> null

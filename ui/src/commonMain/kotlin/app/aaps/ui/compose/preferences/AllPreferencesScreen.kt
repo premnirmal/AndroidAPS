@@ -42,12 +42,11 @@ import app.aaps.core.ui.compose.LocalBottomBarPadding
 import app.aaps.core.ui.compose.LocalConfig
 import app.aaps.core.ui.compose.LocalPreferences
 import app.aaps.core.ui.compose.LocalSnackbarHostState
-import app.aaps.core.ui.compose.MasterOfflineBanner
-import app.aaps.core.ui.compose.masterEditingEnabled
 import app.aaps.core.ui.compose.preference.LocalNavigateToCompose
 import app.aaps.core.ui.compose.preference.Preference
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.core.ui.compose.preference.ProvidePreferenceTheme
+import app.aaps.core.ui.compose.preference.addPreferenceBanners
 import app.aaps.core.ui.compose.preference.addPreferenceContent
 import app.aaps.core.ui.compose.preference.rememberPreferenceSectionState
 import app.aaps.core.ui.compose.preference.verticalScrollIndicators
@@ -68,6 +67,7 @@ import kotlinx.coroutines.launch
  * @param onBackClick Callback when back button is clicked
  * @param modifier Modifier applied to the preference list
  * @param onConfigurationClick Optional action shown at the bottom of the settings list
+ * @param onOpenSimpleMode opens the Simple mode switch from the Simple mode banner
  */
 @Composable
 fun AllPreferencesScreen(
@@ -82,6 +82,7 @@ fun AllPreferencesScreen(
     onConfigurationClick: (() -> Unit)? = null,
     onManageClick: (() -> Unit)? = null,
     onMaintenanceClick: (() -> Unit)? = null,
+    onOpenSimpleMode: (() -> Unit)? = null
 ) {
     val preferences = LocalPreferences.current
     val trioMode by preferences.observe(BooleanKey.GeneralTrioMode).collectAsStateWithLifecycle()
@@ -97,27 +98,32 @@ fun AllPreferencesScreen(
     val alertsPreferences = builtInSearchables.alerts
     val maintenancePreferences = builtInSearchables.maintenance
 
+    // Enabled plugins whose settings Simple mode leaves out, for the Simple mode banner
+    val hiddenBySimpleMode = mutableListOf<PluginBase>()
+
     // Helper function to get preference content if plugin is enabled
-    fun getPreferenceContentIfEnabled(plugin: PluginBase?, enabledCondition: Boolean = true): Any? {
+    fun getPreferenceContentIfEnabled(plugin: PluginBase?, enabledCondition: Boolean = true): PreferenceSubScreenDef? {
         if (plugin == null) return null
-        // Check simple mode visibility
-        if (!showSimpleModeHiddenPreferences && preferences.simpleMode && !plugin.pluginDescription.preferencesVisibleInSimpleMode && !config.isDev()) {
-            return null
-        }
         // Check if plugin is enabled
         if (!enabledCondition || !plugin.isEnabled()) {
             return null
         }
         // Only PreferenceSubScreenDef is supported
-        return when (val content = plugin.getPreferenceScreenContent()) {
-            is PreferenceSubScreenDef -> content
-            else                      -> null
+        val content = plugin.getPreferenceScreenContent() as? PreferenceSubScreenDef ?: return null
+        // Check simple mode visibility
+        if (!showSimpleModeHiddenPreferences && preferences.simpleMode && !plugin.pluginDescription.preferencesVisibleInSimpleMode && !config.isDev()) {
+            hiddenBySimpleMode.add(plugin)
+            return null
         }
+        return content
     }
 
     val pluginContents = buildList {
         // 2. Safety plugin (always enabled)
         getPreferenceContentIfEnabled(activePlugin.activeSafety as PluginBase)?.let { add(it) }
+
+        // 2b. Alerts, right after Safety (decided 2026-11-26): at the end of the list they were missed
+        add(alertsPreferences)
 
         // 3. BG Source plugin — master only: on a client the collector runs on the master and can't
         // be changed or configured locally (mirrors the Configuration screen's category gate)
@@ -156,6 +162,7 @@ fun AllPreferencesScreen(
         // 12. Autotune plugin (found via interface)
         getPreferenceContentIfEnabled(autotunePlugin)?.let { add(it) }
     }
+    val hidesScreens = hiddenBySimpleMode.isNotEmpty()
 
     val snackbarHostState = LocalSnackbarHostState.current
     val snackbarScope = rememberCoroutineScope()
@@ -198,7 +205,12 @@ fun AllPreferencesScreen(
                     // Room for a floating bottom bar (Trio), so the last setting can scroll above it.
                     contentPadding = PaddingValues(bottom = LocalBottomBarPadding.current)
                 ) {
-                    item { MasterOfflineBanner(editingEnabled = masterEditingEnabled()) }
+                    addPreferenceBanners(
+                        screens = listOf(generalPreferences, appearancePreferences, protectionPreferences) + pluginContents +
+                            listOf(pumpPreferences, alertsPreferences, maintenancePreferences),
+                        onOpenSimpleMode = onOpenSimpleMode,
+                        hidesScreens = hidesScreens
+                    )
                     // Built-in: General settings (first)
                     addPreferenceContent(generalPreferences, onShowMessage, sectionState)
                     addPreferenceContent(appearancePreferences, onShowMessage, sectionState)
@@ -214,8 +226,7 @@ fun AllPreferencesScreen(
                     // Built-in: Pump settings
                     addPreferenceContent(pumpPreferences, onShowMessage, sectionState)
 
-                    // Built-in: Alerts settings
-                    addPreferenceContent(alertsPreferences, onShowMessage, sectionState)
+                    // Built-in: Maintenance settings (always last)
                     addPreferenceContent(maintenancePreferences, onShowMessage, sectionState)
 
                     if (trioMode) {

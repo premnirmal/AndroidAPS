@@ -22,7 +22,6 @@ private val allowedKeys = """
     autosens_min
     age
     location
-    dexcomg5_nsupload
     dexcomg5_xdripupload
     dexcom_lognssensorchange
     danars_bolusspeed
@@ -169,7 +168,6 @@ private val allowedKeys = """
     key_statuslights_res_critical
     key_statuslights_bat_warning
     key_statuslights_bat_critical
-    dexcomg5_nsupload
     dexcomg5_xdripupload
     treatmentssafety
     treatmentssafety_maxbolus
@@ -181,7 +179,6 @@ private val allowedKeys = """
     tidepool_only_while_charging
     tidepool_only_while_unmetered
     virtualpump
-    key_virtualpump_uploadstatus
     virtualpump_type
     wearplugin
     wearcontrol

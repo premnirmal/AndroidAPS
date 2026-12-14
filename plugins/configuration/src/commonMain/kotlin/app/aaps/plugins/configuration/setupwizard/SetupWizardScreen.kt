@@ -63,7 +63,6 @@ fun SetupWizardScreen(
     onOpenAuthorizedClients: () -> Unit,
     onPairWithMaster: () -> Unit,
     onScanMasterQr: () -> Unit,
-    onOpenNsReceiveSettings: () -> Unit,
     onRunObjectives: () -> Unit,
     onRequestDirectoryAccess: () -> Unit,
     onRequestPermission: (PermissionGroup) -> Unit,
@@ -83,7 +82,6 @@ fun SetupWizardScreen(
         swDefinition.onOpenAuthorizedClients = onOpenAuthorizedClients
         swDefinition.onPairWithMaster = onPairWithMaster
         swDefinition.onScanMasterQr = onScanMasterQr
-        swDefinition.onOpenNsReceiveSettings = onOpenNsReceiveSettings
         swDefinition.onRunObjectives = onRunObjectives
         swDefinition.onRequestDirectoryAccess = onRequestDirectoryAccess
         swDefinition.onRequestPermission = onRequestPermission
@@ -100,7 +98,6 @@ fun SetupWizardScreen(
             swDefinition.onOpenAuthorizedClients = null
             swDefinition.onPairWithMaster = null
             swDefinition.onScanMasterQr = null
-            swDefinition.onOpenNsReceiveSettings = null
             swDefinition.onRunObjectives = null
             swDefinition.onRequestDirectoryAccess = null
             swDefinition.onRequestPermission = null

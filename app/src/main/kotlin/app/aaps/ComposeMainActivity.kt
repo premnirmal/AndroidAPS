@@ -61,8 +61,9 @@ import app.aaps.appshell.navigation.appNavGraph
 import app.aaps.appshell.navigation.handleNotificationAction
 import app.aaps.appshell.navigation.handleQuickLaunchAction
 import app.aaps.appshell.navigation.handleSearchResultClick
-import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
+import app.aaps.appshell.navigation.openAlertKinds
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
+import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ConfigBuilder
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -115,18 +116,24 @@ import app.aaps.cgm.libre2.Libre2SourcePlugin
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
+import app.aaps.core.utils.isRunningRealPumpTest
+import app.aaps.implementation.alerts.AndroidAlertPlatform
 import app.aaps.implementation.plugin.PluginPermissionsImpl
 import app.aaps.implementation.protection.BiometricCheck
 import app.aaps.plugins.automation.AutomationRuntime
 import app.aaps.plugins.configuration.setupwizard.SWDefinition
-import app.aaps.plugins.source.DexcomPlugin
-import app.aaps.plugins.source.activities.RequestDexcomPermissionActivity
 import app.aaps.settingsstore.AndroidStorage
 import app.aaps.settingsstore.SettingsUnreadableActivity
 import app.aaps.trio.TrioUi
 import app.aaps.trio.ui.compose.main.TrioMainScreen
 import app.aaps.trio.ui.compose.main.trioTabEnterTransition
 import app.aaps.trio.ui.compose.main.trioTabExitTransition
+import app.aaps.core.interfaces.source.CgmAttention
+import app.aaps.core.interfaces.source.CgmDriver
+import app.aaps.ui.R as UiR
+import app.aaps.ui.compose.alertKinds.pausedUntil
+import app.aaps.ui.compose.alertKinds.silentOrOff
+import app.aaps.ui.compose.main.showBgSourceShortcut
 import app.aaps.ui.compose.aboutDialog.AboutBottomSheet
 import app.aaps.ui.compose.configuration.ConfigurationViewModel
 import app.aaps.ui.compose.insulinManagement.InsulinManagementViewModel
@@ -144,6 +151,7 @@ import app.aaps.ui.compose.maintenance.MaintenanceViewModel
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
 import app.aaps.ui.compose.overview.graphs.GraphViewModel
 import app.aaps.ui.compose.overview.statusLights.StatusViewModel
+import app.aaps.ui.compose.alertKinds.openAlarmOverOtherAppsPage
 import app.aaps.ui.compose.permissionsSheet.PermissionsSheet
 import app.aaps.ui.compose.permissionsSheet.PermissionsSideEffect
 import app.aaps.ui.compose.permissionsSheet.PermissionsViewModel
@@ -198,10 +206,10 @@ class ComposeMainActivity : MetroAppCompatActivity() {
     @Inject lateinit var trioUi: TrioUi
     @Inject lateinit var profileUtil: ProfileUtil
     @Inject lateinit var visibilityContext: VisibilityContext
-    @Inject lateinit var dexcomBoyda: DexcomBoyda
     @Inject lateinit var persistenceLayer: PersistenceLayer
     @Inject lateinit var prefFileList: FileListProvider
     @Inject lateinit var notificationManager: NotificationManager
+    @Inject lateinit var alertPlatform: AndroidAlertPlatform
     @Inject lateinit var dateUtil: DateUtil
     @Inject lateinit var builtInSearchables: BuiltInSearchables
     @Inject lateinit var bolusProgressData: BolusProgressData
@@ -451,9 +459,6 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                                     permissionsSnackbarHostState.showSnackbar(getString(app.aaps.ui.R.string.permission_directory_picker_error))
                                 }
 
-                            effect.group.permissions.contains(DexcomPlugin.PERMISSION)                                  ->
-                                startActivity(Intent(this@ComposeMainActivity, RequestDexcomPermissionActivity::class.java))
-
                             effect.group.permissions.contains(Manifest.permission.POST_NOTIFICATIONS)                   ->
                                 startActivity(
                                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -482,6 +487,10 @@ class ComposeMainActivity : MetroAppCompatActivity() {
 
                             effect.group.permissions.contains(PluginPermissionsImpl.PERMISSION_NOTIFICATION_LISTENER)   ->
                                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
+                            // The same page as the setting under Alerts
+                            effect.group.permissions.contains(Manifest.permission.SYSTEM_ALERT_WINDOW)                  ->
+                                openAlarmOverOtherAppsPage(this@ComposeMainActivity)
                         }
 
                     is PermissionsSideEffect.ShowError ->
@@ -510,6 +519,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                 items = permState.items,
                 snackbarHostState = permissionsSnackbarHostState,
                 onRequestPermission = { permissionsViewModel.requestPermission(it) },
+                onDecline = { permissionsViewModel.decline(it) },
                 onDismiss = { permissionsViewModel.dismissSheet() }
             )
         }
@@ -542,7 +552,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
             isSimpleMode = mainState.isSimpleMode,
             onNavigate = { request -> handleNavigationRequest(request, navController) },
             onActionsError = { comment, title ->
-                uiInteraction.runAlarm(comment, title)
+                uiInteraction.runAlarm(UiInteraction.KEY_COMMAND_FAILED, comment, title, AlarmSound.BOLUS_ERROR)
             },
         )
         NavHost(
@@ -583,13 +593,18 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                     pumpPlugin.hasComposeContent()
                 val pumpSetupPlugin = if (showPumpSetup) pumpPlugin else null
 
-                // BG source shortcut: shown when BG quality check reports FLAT or DOUBLED
+                // BG source shortcut: shown when BG quality check reports FLAT or DOUBLED, or when a CGM driver needs the user
+                // (not paired, sign-in failed) - the BG source's counterpart of the uninitialized pump's button.
                 val bgQualityState by bgQualityCheck.stateFlow.collectAsStateWithLifecycle()
-                val bgSourcePlugin = activePlugin.activeBgSource as PluginBase
-                val showBgSetup = (bgQualityState == BgQualityCheck.State.FLAT || bgQualityState == BgQualityCheck.State.DOUBLED) &&
-                    bgSourcePlugin.hasComposeContent()
+                val bgSource = activePlugin.activeBgSource
+                val bgSourcePlugin = bgSource as PluginBase
+                // A client runs no driver of its own: what the master's driver needs is for the master's user
+                val attentionFlow = remember(bgSource) { (bgSource as? CgmDriver)?.attention?.takeUnless { config.AAPSCLIENT } }
+                val cgmAttention = attentionFlow?.collectAsStateWithLifecycle()?.value
+                val showBgSetup = showBgSourceShortcut(bgQualityState, cgmAttention, hasScreen = bgSourcePlugin.hasComposeContent())
                 val bgSetupPlugin = if (showBgSetup) bgSourcePlugin else null
-                val bgQualityBadgeIcon: ImageVector? = if (showBgSetup) when (bgQualityState) {
+                // The driver's need comes first and gets the pump's "!" (no icon); a quality problem keeps its own icon
+                val bgQualityBadgeIcon: ImageVector? = if (showBgSetup && cgmAttention == null) when (bgQualityState) {
                     //BgQualityCheck.State.RECALCULATED -> Icons.Filled.Warning
                     BgQualityCheck.State.DOUBLED      -> Icons.Filled.Warning
                     BgQualityCheck.State.FLAT         -> Icons.AutoMirrored.Filled.TrendingFlat
@@ -600,7 +615,14 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                     BgQualityCheck.State.DOUBLED, BgQualityCheck.State.FLAT -> AapsTheme.generalColors.statusCritical
                     else                                                    -> Color.Unspecified
                 }
-                val bgQualityBadgeDescription = if (showBgSetup) bgQualityCheck.stateDescription() else null
+                val bgQualityBadgeDescription = when {
+                    !showBgSetup                                -> null
+                    cgmAttention == CgmAttention.NOT_PAIRED     -> stringResource(UiR.string.cgm_attention_not_paired)
+                    cgmAttention == CgmAttention.SIGN_IN_FAILED -> stringResource(UiR.string.cgm_attention_sign_in_failed)
+                    else                                        -> bgQualityCheck.stateDescription()
+                }
+                val alertKindChoices by builtInSearchables.alertKindsSettings.choices.collectAsStateWithLifecycle()
+                val alertKindPauses by builtInSearchables.alertKindsSettings.pauses.collectAsStateWithLifecycle()
 
                 val onStopBolus = {
                     if (config.AAPSCLIENT) {
@@ -686,6 +708,10 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                     },
                     autoShowNotificationSheet = _autoShowNotifications.value && appLock.value == AppLockState.OPEN,
                     onAutoShowConsumed = { _autoShowNotifications.value = false },
+                    silentAlertKinds = silentOrOff(alertKindChoices),
+                    bgAlarmsPausedUntil = pausedUntil(alertKindPauses),
+                    onResumeBgAlarms = { builtInSearchables.alertKindsSettings.resumeBgAlarms() },
+                    onOpenAlertKinds = { navigator(navController).openAlertKinds() }.takeIf { builtInSearchables.alertKindsSettings.settingsItem != null },
                     pumpSetupPlugin = pumpSetupPlugin,
                     bgSetupPlugin = bgSetupPlugin,
                     bgQualityBadgeIcon = bgQualityBadgeIcon,
@@ -767,7 +793,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                 visibilityContext = visibilityContext,
                 onNavigationRequest = { request, nc -> handleNavigationRequest(request, nc) },
                 onShowDeliveryError = { comment, title ->
-                    uiInteraction.runAlarm(comment, rh.gs(title), AlarmSound.BOLUS_ERROR)
+                    uiInteraction.runAlarm(UiInteraction.KEY_COMMAND_FAILED, comment, rh.gs(title), AlarmSound.BOLUS_ERROR)
                 },
                 withProtection = { protection, action -> navigator(navController).guarded(protection, action) },
                 requestEditModeAuthorization = { onGranted ->
@@ -889,6 +915,15 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // A background alarm the user has not answered: nothing in this screen can stop it, so show
+        // its alarm screen again (#5338). In onStart and not in onResume: the alarm screen is
+        // translucent, so leaving it with Back resumes this activity without starting it, and the
+        // alarm screen does not come straight back.
+        alertPlatform.unansweredAlarmIntent()?.let { startActivity(it) }
+    }
+
     override fun onResume() {
         super.onResume()
         if (!config.appInitialized) return
@@ -1001,8 +1036,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         activePlugin = activePlugin,
         protectionCheck = protectionCheck,
         configBuilder = configBuilder,
-        dexcomBoyda = dexcomBoyda,
-        onOpenCgmApp = { packageName -> openCgmApp(packageName) },
+        onOpenCgmApp = { packages -> openCgmApp(packages) },
         onExit = { finish() },
         onRequestDirectoryAccess = {
             try {
@@ -1067,13 +1101,18 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         else -> TrioNavTab.Overview
     }
 
-    private fun openCgmApp(packageName: String) {
+    /** Opens the first of [packages] that is installed: one app, also when the user has two of them. */
+    private fun openCgmApp(packages: List<String>) {
+        val intent = packages.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+        if (intent == null) {
+            aapsLogger.debug("No CGM app installed of $packages")
+            return
+        }
         try {
-            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: throw ActivityNotFoundException()
             intent.addCategory(Intent.CATEGORY_LAUNCHER)
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            aapsLogger.debug("Error opening CGM app: $packageName")
+            aapsLogger.debug("Error opening CGM app: ${intent.`package`}")
         }
     }
 }

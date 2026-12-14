@@ -47,14 +47,12 @@ fun OverviewScreenSplit(
     profileName: String,
     isProfileModified: Boolean,
     profileProgress: Float,
-    profileSceneManaged: Boolean = false,
+    sceneRunning: Boolean = false,
     tempTargetText: String,
-    tempTargetShortText: String = "",
     tempTargetState: TempTargetChipState,
     tempTargetProgress: Float,
     tempTargetReason: TT.Reason?,
-    tempTargetSceneManaged: Boolean = false,
-    runningMode: RM.Mode,
+    runningMode: RM.Mode?,
     runningModeText: String,
     runningModeRemaining: String,
     runningModeSceneManaged: Boolean = false,
@@ -74,6 +72,7 @@ fun OverviewScreenSplit(
     sceneExpired: Boolean = false,
     activeSceneChainTargetName: String? = null,
     onEndScene: () -> Unit = {},
+    onOpenScenes: () -> Unit = {},
     onDismissScene: () -> Unit = {},
     endSceneEnabled: Boolean = true,
     commandsAllowed: Boolean = true,
@@ -86,10 +85,10 @@ fun OverviewScreenSplit(
     /** Progress of the IOB / graph calculation, 100 when done. Shown as a thin ring inside the BG ring. */
     calcProgress: Int = 100,
     /**
-     * Opens the menu while the top bar is hidden: then the menu button is left of the profile pill. Null
+     * The menu and the settings buttons while the top bar is hidden: left and right of the profile pill. Null
      * while the bar shows.
      */
-    onCompactMenuClick: (() -> Unit)? = null,
+    compactTopBar: CompactTopBar? = null,
     modifier: Modifier = Modifier
 ) {
     val config = LocalConfig.current
@@ -111,6 +110,7 @@ fun OverviewScreenSplit(
             expired = sceneExpired,
             chainTargetName = activeSceneChainTargetName,
             onEndClick = onEndScene,
+            onClick = onOpenScenes,
             onDismiss = onDismissScene,
             endEnabled = endSceneEnabled,
             formatDuration = formatDuration
@@ -132,7 +132,7 @@ fun OverviewScreenSplit(
                 // The same rule as in portrait, for the width of this column: the chips beside BG where they fit,
                 // and with a large font BG above the values. This column scrolls with BG in it, so it goes back
                 // to the top on return.
-                val layout = headerLayout(maxWidth - 4.dp)
+                val layout = headerLayout(maxWidth - 4.dp, insulinNow, tempTargetText, sensitivityUiState)
                 val scrollState = rememberScrollState()
                 ScrollToTopOnStart(scrollState, enabled = true)
                 Column(
@@ -156,13 +156,12 @@ fun OverviewScreenSplit(
                         profileName = profileName,
                         isProfileModified = isProfileModified,
                         profileProgress = profileProgress,
-                        profileSceneManaged = profileSceneManaged,
+                        sceneRunning = sceneRunning,
                         tempTargetText = tempTargetText,
-                        tempTargetShortText = tempTargetShortText,
                         tempTargetState = tempTargetState,
                         tempTargetProgress = tempTargetProgress,
                         tempTargetReason = tempTargetReason,
-                        tempTargetSceneManaged = tempTargetSceneManaged,
+                        onOpenScenes = onOpenScenes,
                         insulinNow = insulinNow,
                         iobUiState = iobUiState,
                         cobUiState = cobUiState,
@@ -174,7 +173,7 @@ fun OverviewScreenSplit(
                         updateProgress = updateProgressOf(calcProgress),
                         modifier = Modifier.fillMaxWidth(),
                         horizontalPadding = 4.dp,
-                        onMenuClick = onCompactMenuClick,
+                        compactTopBar = compactTopBar,
                         bg = {
                             BgInfoSection(
                                 bgInfo = bgInfoState.bgInfo,

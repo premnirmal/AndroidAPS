@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.SceneLifecycle
+import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.notifications.AapsNotification
 import app.aaps.core.interfaces.pump.BolusProgressState
 import app.aaps.core.ui.compose.PHONE_COLUMN_MIN_WIDTH_DP
@@ -48,7 +50,6 @@ private val SPLIT_LAYOUT_MIN_WIDTH: Dp = (2 * PHONE_COLUMN_MIN_WIDTH_DP).dp
 @Composable
 fun OverviewScreen(
     profileName: String,
-    profilePsId: Long = 0,
     isProfileModified: Boolean,
     profileProgress: Float,
     profileCardTempTargetStateFlow: StateFlow<TempTargetUiState>,
@@ -74,9 +75,15 @@ fun OverviewScreen(
     autoShowNotificationSheet: Boolean,
     onAutoShowConsumed: () -> Unit,
     activeSceneState: ActiveSceneState? = null,
+    silentAlertKinds: Int = 0,
+    bgAlarmsPausedUntil: Long? = null,
+    onResumeBgAlarms: (() -> Unit)? = null,
+    onOpenAlertKinds: (() -> Unit)? = null,
     sceneExpired: Boolean = false,
     activeSceneChainTargetName: String? = null,
     onEndScene: () -> Unit = {},
+    /** Opens the scenes sheet: from the scene banner, and from the temp target and profile chips while a scene runs */
+    onOpenScenes: () -> Unit = {},
     onDismissScene: () -> Unit = {},
     endSceneEnabled: Boolean = true,
     // Disables the command chips' click (running mode / profile / temp target) on an unpaired client — same gate as nav/Manage.
@@ -103,10 +110,10 @@ fun OverviewScreen(
      */
     onStackedLayout: (Boolean) -> Unit = {},
     /**
-     * Opens the menu while the top bar is hidden, in every layout: then the menu button is left of the
+     * The menu and the settings buttons while the top bar is hidden, in every layout: left and right of the
      * profile pill. Null while the bar shows.
      */
-    onCompactMenuClick: (() -> Unit)? = null,
+    compactTopBar: CompactTopBar? = null,
     modifier: Modifier = Modifier
 ) {
     val notifications by notificationsFlow.collectAsStateWithLifecycle()
@@ -143,10 +150,8 @@ fun OverviewScreen(
 
     val runningModeSceneManaged = activeSceneState?.scopedRecords?.rmId
         ?.let { it == runningModeRecordId && it > 0 } == true
-    val tempTargetSceneManaged = activeSceneState?.scopedRecords?.ttId
-        ?.let { it == tempTarget.recordId && it > 0 } == true
-    val profileSceneManaged = activeSceneState?.scopedRecords?.psId
-        ?.let { it == profilePsId && it > 0 } == true
+    // While a scene runs it owns the temp target and the profile: their chips open the scenes sheet
+    val sceneRunning = activeSceneState?.lifecycle == SceneLifecycle.ACTIVE
 
     val isLandscape = isLandscape()
     val isTablet = smallestScreenWidthDp() >= TABLET_MIN_SW_DP
@@ -163,14 +168,13 @@ fun OverviewScreen(
                     profileName = profileName,
                     isProfileModified = isProfileModified,
                     profileProgress = profileProgress,
-                    profileSceneManaged = profileSceneManaged,
+                    sceneRunning = sceneRunning,
                     tempTargetText = tempTarget.text,
-                    tempTargetShortText = tempTarget.rangeText,
                     tempTargetState = tempTarget.state,
                     tempTargetProgress = tempTarget.progress,
                     tempTargetReason = tempTarget.reason,
-                    tempTargetSceneManaged = tempTargetSceneManaged,
-                    runningMode = runningMode ?: RM.DEFAULT_MODE,
+                    onOpenScenes = onOpenScenes,
+                    runningMode = runningMode,
                     runningModeText = runningModeText,
                     runningModeRemaining = runningModeRemaining,
                     runningModeSceneManaged = runningModeSceneManaged,
@@ -198,21 +202,20 @@ fun OverviewScreen(
                     eatReminderBanner = eatReminderBanner,
                     overlaidBarsHeight = overlaidBarsHeight,
                     calcProgress = calcProgress,
-                    onCompactMenuClick = onCompactMenuClick
+                    compactTopBar = compactTopBar
                 )
             } else if (twoColumns) {
                 OverviewScreenSplit(
                     profileName = profileName,
                     isProfileModified = isProfileModified,
                     profileProgress = profileProgress,
-                    profileSceneManaged = profileSceneManaged,
+                    sceneRunning = sceneRunning,
                     tempTargetText = tempTarget.text,
-                    tempTargetShortText = tempTarget.rangeText,
                     tempTargetState = tempTarget.state,
                     tempTargetProgress = tempTarget.progress,
                     tempTargetReason = tempTarget.reason,
-                    tempTargetSceneManaged = tempTargetSceneManaged,
-                    runningMode = runningMode ?: RM.DEFAULT_MODE,
+                    onOpenScenes = onOpenScenes,
+                    runningMode = runningMode,
                     runningModeText = runningModeText,
                     runningModeRemaining = runningModeRemaining,
                     runningModeSceneManaged = runningModeSceneManaged,
@@ -240,21 +243,20 @@ fun OverviewScreen(
                     eatReminderBanner = eatReminderBanner,
                     overlaidBarsHeight = overlaidBarsHeight,
                     calcProgress = calcProgress,
-                    onCompactMenuClick = onCompactMenuClick
+                    compactTopBar = compactTopBar
                 )
             } else {
                 OverviewScreenStacked(
                     profileName = profileName,
                     isProfileModified = isProfileModified,
                     profileProgress = profileProgress,
-                    profileSceneManaged = profileSceneManaged,
+                    sceneRunning = sceneRunning,
                     tempTargetText = tempTarget.text,
-                    tempTargetShortText = tempTarget.rangeText,
                     tempTargetState = tempTarget.state,
                     tempTargetProgress = tempTarget.progress,
                     tempTargetReason = tempTarget.reason,
-                    tempTargetSceneManaged = tempTargetSceneManaged,
-                    runningMode = runningMode ?: RM.DEFAULT_MODE,
+                    onOpenScenes = onOpenScenes,
+                    runningMode = runningMode,
                     runningModeText = runningModeText,
                     runningModeRemaining = runningModeRemaining,
                     runningModeSceneManaged = runningModeSceneManaged,
@@ -282,7 +284,7 @@ fun OverviewScreen(
                     eatReminderBanner = eatReminderBanner,
                     overlaidBarsHeight = overlaidBarsHeight,
                     calcProgress = calcProgress,
-                    onCompactMenuClick = onCompactMenuClick
+                    compactTopBar = compactTopBar
                 )
             }
         }
@@ -324,7 +326,11 @@ fun OverviewScreen(
             notifications = visibleNotifications,
             onDismissSheet = { showNotificationSheet = false },
             onDismissNotification = dismissNotification,
-            onNotificationActionClick = onNotificationActionClick
+            onNotificationActionClick = onNotificationActionClick,
+            silentAlertKinds = silentAlertKinds,
+            bgAlarmsPausedUntil = bgAlarmsPausedUntil,
+            onResumeBgAlarms = onResumeBgAlarms,
+            onOpenAlertKinds = onOpenAlertKinds
         )
     }
 }

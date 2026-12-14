@@ -1,5 +1,8 @@
 package app.aaps.core.interfaces.notifications
 
+import platform.UserNotifications.UNNotificationInterruptionLevel.UNNotificationInterruptionLevelActive
+import platform.UserNotifications.UNNotificationInterruptionLevel.UNNotificationInterruptionLevelPassive
+import platform.UserNotifications.UNNotificationInterruptionLevel.UNNotificationInterruptionLevelTimeSensitive
 import platform.UserNotifications.UNNotificationPresentationOptionBanner
 import platform.UserNotifications.UNNotificationPresentationOptionList
 import platform.UserNotifications.UNNotificationPresentationOptionSound
@@ -88,6 +91,18 @@ class IosNotificationDelegateTest {
             options and UNNotificationPresentationOptionList,
             "not kept in Notification Centre"
         )
+    }
+
+    /** A passive notification shows no banner in the background, so it must not show one in front either. */
+    @Test
+    fun `a passive notification arriving while the app is in front is only listed`() {
+        assertEquals(UNNotificationPresentationOptionList, IosNotificationDelegate.presentationOptionsFor(UNNotificationInterruptionLevelPassive))
+    }
+
+    @Test
+    fun `any other notification arriving while the app is in front is shown as before`() {
+        assertEquals(IosNotificationDelegate.PRESENTATION_OPTIONS, IosNotificationDelegate.presentationOptionsFor(UNNotificationInterruptionLevelActive))
+        assertEquals(IosNotificationDelegate.PRESENTATION_OPTIONS, IosNotificationDelegate.presentationOptionsFor(UNNotificationInterruptionLevelTimeSensitive))
     }
 
     /** Both real users register: the notification platform and the loop notifier. */
