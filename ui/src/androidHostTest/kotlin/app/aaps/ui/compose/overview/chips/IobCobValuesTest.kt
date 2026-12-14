@@ -164,9 +164,9 @@ class IobCobValuesTest {
     @Test
     fun slowAbsorptionIsShownTogetherWithTheCarbsAskedFor() {
         setValues(carbsReq = 45, slowAbsorption = true)
-        compose.onNodeWithText("45 g required", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(carbs45Required, useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("slow absorption", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("COB: 12 g slow absorption 45 g required").assertExists()
+        compose.onNodeWithContentDescription("COB: 12 g slow absorption $carbs45Required").assertExists()
     }
 
     /** Below the values, so side by side the two numbers stay on one line. */

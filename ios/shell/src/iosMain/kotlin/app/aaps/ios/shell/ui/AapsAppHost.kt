@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -752,6 +753,10 @@ private fun AapsApp(app: StartedApp) {
                             },
                             onRefreshPermissions = readPermissions,
                             onExecuteQuickWizard = { guid -> reportNotReady("quick wizard $guid") },
+                            // iOS has no Trio UI
+                            isTrio = false,
+                            onNavigateToTrioTab = {},
+                            trioTabScaffold = { _, _, _, _, content -> content(PaddingValues()) },
                             onRequestDirectoryAccess = { reportNotReady("directory access - iOS needs a document picker") },
                             onRequestPermission = { group -> group.permissions.firstOrNull()?.let { graph.permissionStatus.ask(it, readPermissions) } },
                             overview = {

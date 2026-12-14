@@ -788,7 +788,8 @@ class OverviewDataCacheImpl(
                 state = TempTargetState.ACTIVE,
                 timestamp = tempTarget.timestamp,
                 duration = tempTarget.duration,
-                reason = tempTarget.reason
+                reason = tempTarget.reason,
+                recordId = tempTarget.id
             )
         } else {
             // No active TT - check profile

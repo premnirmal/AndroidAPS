@@ -106,6 +106,8 @@ internal class ChipsViewModelTest {
             )
             whenever(config.APS).thenReturn(true)
             whenever(iobCobCalculator.getCobInfo("ChipsViewModel COB")).thenReturn(CobInfo(1_000L, 25.0, 0.0))
+            // Read by the slow absorption check
+            whenever(iobCobCalculator.ads).thenReturn(ads)
             whenever(persistenceLayer.getNewestCarbs()).thenReturn(null)
             whenever(rh.gs(InterfacesStrings.format_carbs, 25)).thenReturn("25 g")
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { sut.cobUiState.collect {} }
@@ -129,7 +131,10 @@ internal class ChipsViewModelTest {
         backgroundScope.launch { sut.cobUiState.collect {} }
         // Not advanceUntilIdle: the ticker behind the COB value runs again every 2.5 minutes and never goes idle
         runCurrent()
-        return sut.cobUiState.value
+        val state = sut.cobUiState.value
+        // The ticker is shared Eagerly and never stops by itself: cancel it here, or runTest waits for it forever
+        sut.viewModelScope.cancel()
+        return state
     }
 
     /** The rule of the bolus wizard's warning: more than a quarter of the last hour. */

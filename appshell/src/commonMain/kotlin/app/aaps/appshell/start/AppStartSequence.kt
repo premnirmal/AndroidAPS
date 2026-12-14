@@ -207,20 +207,18 @@ class AppStartSequence(
         // Those writes go below Preferences, so the cached flows have not seen them.
         preferences.reloadFromStore()
 
-        // Trio does not use the setup wizard and starts in simple mode.
+        // Trio does not use the setup wizard.
         if (preferences.getIfExists(BooleanNonKey.GeneralSetupWizardProcessed) == null)
             preferences.put(BooleanNonKey.GeneralSetupWizardProcessed, true)
-        if (preferences.getIfExists(BooleanKey.GeneralSimpleMode) == null)
-            preferences.put(BooleanKey.GeneralSimpleMode, true)
 
-        // Simple mode for an install that is older than the key.
+        // Trio starts in simple mode, also an install that is older than the key.
         //
         // NOT a migration and on purpose not in the list above: it invents a value rather than moving one,
         // and `simple_mode` feeds the calculated defaults, so a wrong guess changes the value of a whole
         // family of settings. Skipped on a client, which takes the value from the master by sync - a local
         // put here would start a client to master round trip at start.
         if (!config.AAPSCLIENT && preferences.getIfExists(BooleanKey.GeneralSimpleMode) == null)
-            preferences.put(BooleanKey.GeneralSimpleMode, !preferences.get(BooleanNonKey.GeneralSetupWizardProcessed))
+            preferences.put(BooleanKey.GeneralSimpleMode, true)
 
         // The DIA each old profile was using, for [migrateRecords]. NOT a key migration and on purpose not in
         // PreferenceMigrations: it fills a field read much later. The migration writes the new `_name` key
