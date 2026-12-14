@@ -15,6 +15,7 @@ enum class IntNonKey(
 
     ObjectivesManualEnacts("ObjectivesmanualEnacts", 0),
     TddCycleOffset("tdd_cycle_offset", 0),
+    LastOverviewProfilePercentage("last_overview_profile_percentage", 100, exportable = false),
 
     /**
      * How long the sensor in use lasts, in hours, when the master's CGM source knows it (an Eversense E3 180 days, a
