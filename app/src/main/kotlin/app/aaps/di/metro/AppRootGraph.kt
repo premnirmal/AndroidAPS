@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.WorkManager
 import app.aaps.appshell.start.AppStartSequence
 import app.aaps.core.interfaces.alerts.Alerts
+import app.aaps.core.interfaces.alerts.BgAlarms
 import app.aaps.core.interfaces.alerts.LocalAlertUtils
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.AutosensData
@@ -355,6 +356,7 @@ interface AppRootGraph : MetroViewModelMultibindings {
     @ApplicationScope val appScope: CoroutineScope
     val notificationManager: NotificationManager
     val alerts: Alerts
+    val bgAlarms: BgAlarms
     val apsResult: APSResult
     val pumpEnactResult: PumpEnactResult
     val profileSwitchSilentGate: ProfileSwitchSilentGate
@@ -532,8 +534,10 @@ interface AppRootGraph : MetroViewModelMultibindings {
 
             /**
              * The Application, handed back to the graph as the injector for anything Android builds
-             * itself - a service or a receiver filling its own fields.
+             * itself - a service or a receiver filling its own fields. The aapsclient build has nothing that asks
+             * for it, so there Metro calls it unused.
              */
+            @Suppress("UNUSED_GRAPH_INPUT_WARNING")
             @Provides memberInjector: MetroMemberInjector,
 
             /** Which database to open. `DatabaseConfig.IN_MEMORY` is what the instrumented tests pass. */
@@ -544,8 +548,10 @@ interface AppRootGraph : MetroViewModelMultibindings {
 
             /**
              * The emulated pumps. Production passes a new one. A test that restarts the app passes the one of the
-             * graph before, so the emulated pump runs on, as a real one would.
+             * graph before, so the emulated pump runs on, as a real one would. The aapsclient build has no pump
+             * drivers, so there Metro calls it unused.
              */
+            @Suppress("UNUSED_GRAPH_INPUT_WARNING")
             @Provides pumpEmulators: PumpEmulators
         ): AppRootGraph
     }

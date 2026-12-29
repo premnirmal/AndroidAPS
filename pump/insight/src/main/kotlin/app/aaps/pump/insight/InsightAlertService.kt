@@ -19,6 +19,7 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
+import app.aaps.core.interfaces.ui.IconsProvider
 import app.aaps.pump.insight.app_layer.activities.InsightAlertActivity
 import app.aaps.pump.insight.app_layer.remote_control.ConfirmAlertMessage
 import app.aaps.pump.insight.app_layer.remote_control.SnoozeAlertMessage
@@ -43,6 +44,7 @@ class InsightAlertService : Service(), InsightConnectionService.StateCallback {
     @Inject lateinit var resourceHelper: ResourceHelper
     @Inject lateinit var alertUtils: AlertUtils
     @Inject lateinit var rxBus: RxBus
+    @Inject lateinit var iconsProvider: IconsProvider
 
     private var connectionRequested = false
     private var alert: Alert? = null
@@ -250,7 +252,7 @@ class InsightAlertService : Service(), InsightConnectionService.StateCallback {
         notificationBuilder.setOngoing(true)
         notificationBuilder.setOnlyAlertOnce(true)
         notificationBuilder.setAutoCancel(false)
-        notificationBuilder.setSmallIcon(app.aaps.core.ui.R.drawable.notif_icon)
+        notificationBuilder.setSmallIcon(iconsProvider.getNotificationIcon())
         alert.alertType?.let { notificationBuilder.setContentTitle(alertUtils.getAlertCode(it) + " – " + alertUtils.getAlertTitle(it)) }
         val description = alertUtils.getAlertDescription(alert)
         if (description != null) notificationBuilder.setContentText(description)

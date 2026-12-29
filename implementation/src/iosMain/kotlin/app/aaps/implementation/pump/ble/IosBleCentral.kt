@@ -11,6 +11,7 @@ import app.aaps.core.interfaces.pump.ble.BleFailure
 import app.aaps.core.interfaces.pump.ble.BleLink
 import app.aaps.core.interfaces.pump.ble.BleLinkPort
 import app.aaps.core.interfaces.pump.ble.BleResult
+import app.aaps.core.interfaces.pump.ble.BleUuid
 import app.aaps.core.interfaces.pump.ble.CharacteristicId
 import app.aaps.core.interfaces.pump.ble.CharacteristicProperty
 import app.aaps.core.interfaces.pump.ble.ConnectOptions
@@ -34,12 +35,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.CoreBluetooth.CBCentralManager
@@ -55,6 +52,10 @@ import platform.CoreBluetooth.CBCharacteristicPropertyWrite
 import platform.CoreBluetooth.CBCharacteristicPropertyWriteWithoutResponse
 import platform.CoreBluetooth.CBCharacteristicWriteWithResponse
 import platform.CoreBluetooth.CBCharacteristicWriteWithoutResponse
+import platform.CoreBluetooth.CBErrorConnectionTimeout
+import platform.CoreBluetooth.CBErrorDomain
+import platform.CoreBluetooth.CBErrorNotConnected
+import platform.CoreBluetooth.CBErrorPeripheralDisconnected
 import platform.CoreBluetooth.CBManagerState
 import platform.CoreBluetooth.CBManagerStatePoweredOff
 import platform.CoreBluetooth.CBManagerStatePoweredOn
@@ -132,44 +133,47 @@ class IosBleCentral(
 
     override val bonding: BleBonding? = null
 
-    private val scanning = Mutex()
-
-    /** Where the found devices go while a scan runs. */
-    private val scanSink = MutableStateFlow<((Advertisement, CBPeripheral) -> Unit)?>(null)
+    /** The scans that run now. */
+    private val scans = MutableStateFlow<List<RunningScan>>(emptyList())
 
     /** Devices a scan returned, by identifier. A connect needs the peripheral object; iOS can find a known one again too. */
     private val found = MutableStateFlow<Map<String, CBPeripheral>>(emptyMap())
     private val connections = MutableStateFlow<Map<String, Connection>>(emptyMap())
 
-    override fun scan(filter: ScanFilter): Flow<Advertisement> = flow {
-        scanning.withLock { emitAll(scanOnce(filter)) }
+    override fun scan(filter: ScanFilter): Flow<Advertisement> = callbackFlow {
+        unavailable()?.let { throw BleException(it) }
+        val scan = RunningScan(filter) { trySend(it) }
+        scans.update { it + scan }
+        onMain { scanForAll() }
+        awaitClose {
+            scans.update { it - scan }
+            onMain { scanForAll() }
+        }
     }
 
-    private fun scanOnce(filter: ScanFilter): Flow<Advertisement> = callbackFlow {
-        unavailable()?.let { throw BleException(it) }
-        scanSink.value = { advertisement, peripheral ->
-            if (filter.matches(advertisement)) {
-                found.update { it + (advertisement.device.value to peripheral) }
-                trySend(advertisement)
-            }
+    /**
+     * iOS runs one scan for the app, and a new one takes the place of the one before. So the one scan looks for what all
+     * the scans of [scans] want, and [discovered] gives each of them what matches its own filter.
+     */
+    private fun scanForAll() {
+        val running = scans.value
+        if (running.isEmpty()) {
+            manager.stopScan()
+            return
         }
-        onMain {
-            // Only the services filter works in the background; the rest is checked by filter.matches above.
-            manager.scanForPeripheralsWithServices(
-                filter.services.map { it.toCBUUID() }.ifEmpty { null },
-                mapOf<Any?, Any>(CBCentralManagerScanOptionAllowDuplicatesKey to true)
-            )
-        }
-        awaitClose {
-            scanSink.value = null
-            onMain { manager.stopScan() }
-        }
+        // Only the services filter works in the background; the rest is checked by filter.matches.
+        manager.scanForPeripheralsWithServices(
+            servicesForAll(running.map { it.filter }).map { it.toCBUUID() }.ifEmpty { null },
+            mapOf<Any?, Any>(CBCentralManagerScanOptionAllowDuplicatesKey to true)
+        )
     }
+
+    private class RunningScan(val filter: ScanFilter, val onFound: (Advertisement) -> Unit)
 
     override suspend fun connect(device: DeviceId, options: ConnectOptions): BleResult<BleLink> {
         unavailable()?.let { return BleResult.Failed(it) }
         val peripheral = peripheralOf(device)
-            ?: return BleResult.Failed(BleFailure(BleFailure.Kind.NOT_SUPPORTED, message = "iOS does not know ${device.value}: scan for it first"))
+            ?: return BleResult.Failed(BleFailure(BleFailure.Kind.UNKNOWN_DEVICE, message = "iOS does not know ${device.value}: scan for it first"))
         // A delegate call names only the peripheral. The end of the last link must come first, or it reaches this one.
         val key = peripheral.identifier.UUIDString
         withTimeoutOrNull(OLD_LINK_WAIT) { connections.first { key !in it } }
@@ -225,8 +229,13 @@ class IosBleCentral(
     }
 
     internal fun discovered(peripheral: CBPeripheral, data: Map<Any?, *>, rssi: NSNumber) {
-        val sink = scanSink.value ?: return
-        sink(advertisementOf(DeviceId(peripheral.identifier.UUIDString), peripheral.name, data, rssi.intValue), peripheral)
+        val running = scans.value
+        if (running.isEmpty()) return
+        val advertisement = advertisementOf(DeviceId(peripheral.identifier.UUIDString), peripheral.name, data, rssi.intValue)
+        val wanting = running.filter { it.filter.matches(advertisement) }
+        if (wanting.isEmpty()) return
+        found.update { it + (advertisement.device.value to peripheral) }
+        wanting.forEach { it.onFound(advertisement) }
     }
 
     /**
@@ -267,6 +276,7 @@ class IosBleCentral(
         private var servicesLeft = 0
         private var readWaiting: CharacteristicId? = null
         private var writeWaiting: (() -> Unit)? = null
+        private var turningOff: CharacteristicId? = null
         private var released = false
 
         /** iOS has reported the end of this connection; no more delegate calls come for it. */
@@ -304,7 +314,7 @@ class IosBleCentral(
             val link = link
             if (link != null) link.lost(failure)
             else {
-                val early = failure.copy(kind = if (failure.kind == BleFailure.Kind.BLUETOOTH_OFF) failure.kind else BleFailure.Kind.REFUSED)
+                val early = connectFailureOf(failure)
                 lostBeforeTheLink = early
                 connected.complete(early)
                 discovered.complete(early)
@@ -313,7 +323,7 @@ class IosBleCentral(
 
         fun didDiscoverServices(error: NSError?) {
             if (error != null) {
-                discovered.complete(failureOf(error))
+                discovered.complete(failureOf(error)?.let(::connectFailureOf))
                 return
             }
             val services = peripheral.services.orEmpty().filterIsInstance<CBService>()
@@ -323,7 +333,7 @@ class IosBleCentral(
         }
 
         fun didDiscoverCharacteristics(error: NSError?) {
-            if (error != null) discovered.complete(failureOf(error))
+            if (error != null) discovered.complete(failureOf(error)?.let(::connectFailureOf))
             else if (--servicesLeft == 0) discovered.complete(null)
         }
 
@@ -343,7 +353,10 @@ class IosBleCentral(
 
         fun didUpdateNotificationState(characteristic: CBCharacteristic, error: NSError?) {
             val id = idOf(characteristic) ?: return
-            val failure = failureOf(error) ?: if (characteristic.isNotifying) null else BleFailure(BleFailure.Kind.REFUSED, message = "not notifying")
+            val wanted = turningOff != id
+            if (!wanted) turningOff = null
+            val failure = failureOf(error) ?: if (characteristic.isNotifying == wanted) null
+            else BleFailure(BleFailure.Kind.REFUSED, message = if (wanted) "not notifying" else "still notifying")
             link?.subscribeDone(id, failure)
         }
 
@@ -388,6 +401,15 @@ class IosBleCentral(
             onMain {
                 val target = find(characteristic) ?: return@onMain link?.subscribeDone(characteristic, missing(characteristic)) ?: Unit
                 peripheral.setNotifyValue(true, target)
+            }
+            return true
+        }
+
+        override fun startUnsubscribe(characteristic: CharacteristicId): Boolean {
+            onMain {
+                val target = find(characteristic) ?: return@onMain link?.subscribeDone(characteristic, missing(characteristic)) ?: Unit
+                turningOff = characteristic
+                peripheral.setNotifyValue(false, target)
             }
             return true
         }
@@ -450,12 +472,36 @@ class IosBleCentral(
     }
 }
 
+/** The services one scan must look for to find what each of [filters] wants. Empty is all: one filter names no service. */
+internal fun servicesForAll(filters: List<ScanFilter>): List<BleUuid> =
+    if (filters.any { it.services.isEmpty() }) emptyList() else filters.flatMap { it.services }.distinct()
+
 private fun idOf(characteristic: CBCharacteristic): CharacteristicId? {
     val service = characteristic.service ?: return null
     return CharacteristicId(service.UUID.toBleUuid(), characteristic.UUID.toBleUuid())
 }
 
-private fun failureOf(error: NSError?): BleFailure? = error?.let { BleFailure(BleFailure.Kind.REFUSED, it.code.toInt(), it.localizedDescription) }
+/**
+ * What an error of CoreBluetooth means for the operation it ends, null with no error.
+ *
+ * The numbers of the two error domains overlap: 7 is "the device disconnected" in `CBErrorDomain` and "invalid offset",
+ * an answer of the device, in `CBATTErrorDomain`. So the domain decides, and it is in the message for the log. A lost
+ * link is [BleFailure.Kind.NO_LINK]: as REFUSED, a driver could take it for a device that no longer knows its pairing.
+ */
+internal fun failureOf(error: NSError?): BleFailure? = error?.let {
+    val lostLink = it.domain == CBErrorDomain && it.code in LOST_LINK_CODES
+    BleFailure(if (lostLink) BleFailure.Kind.NO_LINK else BleFailure.Kind.REFUSED, it.code.toInt(), "${it.domain} ${it.localizedDescription}")
+}
+
+/**
+ * [failure] as the result of a connect. No link was there yet to lose, so a connect that ends early is
+ * [BleFailure.Kind.REFUSED], also when it ends in the discovery. Only "Bluetooth is off" keeps its own kind.
+ */
+internal fun connectFailureOf(failure: BleFailure): BleFailure =
+    if (failure.kind == BleFailure.Kind.BLUETOOTH_OFF) failure else failure.copy(kind = BleFailure.Kind.REFUSED)
+
+/** The codes of `CBErrorDomain` that say the link is gone. */
+private val LOST_LINK_CODES = setOf(CBErrorNotConnected, CBErrorConnectionTimeout, CBErrorPeripheralDisconnected)
 
 /** CoreBluetooth wants its calls on the queue it calls back on: the main queue here. */
 private fun onMain(block: () -> Unit) {

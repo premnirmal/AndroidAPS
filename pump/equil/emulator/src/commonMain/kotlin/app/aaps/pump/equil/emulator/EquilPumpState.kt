@@ -1,6 +1,6 @@
 package app.aaps.pump.equil.emulator
 
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
@@ -111,11 +111,12 @@ class EquilPumpState {
 }
 
 /**
- * A bolus as the pump gives it: [steps] (160 per unit) spread over [durationMs], the time the command asked for.
+ * A bolus as the pump gives it: [steps] (160 per unit) spread over [durationMs], the time the command asked for. [speed] is
+ * the speed the log shows for it.
  * UNVERIFIED: that the steps are given evenly over that time. The driver shows its progress the same way.
  */
 @Serializable
-class RunningBolus(val startedAt: Long, val steps: Int, val durationMs: Long) {
+class RunningBolus(val startedAt: Long, val steps: Int, val durationMs: Long, val speed: Int) {
 
     /** Steps given so far. */
     var givenSteps: Int = 0
@@ -160,7 +161,7 @@ data class HistoryEvent(
             timeMillis: Long, index: Int, type: Int, rate: Int = 0, level: Int = 0, parm: Int = 0, battery: Int = 80, insulin: Int = 150,
             port: Int = PORT_STATUS, largeRate: Int = 0
         ): HistoryEvent {
-            val ldt = Instant.fromEpochMilliseconds(timeMillis).toLocalDateTime(TimeZone.currentSystemDefault())
+            val ldt = Instant.fromEpochMilliseconds(timeMillis).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
             return HistoryEvent(
                 year = ldt.year - 2000,
                 month = ldt.month.number,

@@ -114,7 +114,7 @@ import app.aaps.ui.compose.main.SensorInfo
 import app.aaps.ui.compose.notificationsSheet.NotificationBottomSheet
 import app.aaps.ui.compose.overview.BgInfoSection
 import app.aaps.ui.compose.overview.OverviewChipsColumn
-import app.aaps.ui.compose.overview.SmbState
+import app.aaps.core.interfaces.overview.SmbState
 import app.aaps.ui.compose.overview.TimeInRangeDistributionBar
 import app.aaps.ui.compose.overview.TimeInRangeToday
 import app.aaps.ui.compose.overview.TrioOverviewModel
@@ -1300,7 +1300,7 @@ private fun PumpEntryPoint(
             }
             Text(
                 text = when {
-                    suspended                 -> stringResource(R.string.widget_rm_suspended)
+                    suspended                 -> stringResource(R.string.trio_pump_suspended)
                     needsSetup                -> stringResource(R.string.trio_no_pump)
                     timeRemainingText != null -> timeRemainingText
                     else                      -> "--"

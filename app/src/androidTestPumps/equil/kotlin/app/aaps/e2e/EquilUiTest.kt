@@ -27,11 +27,11 @@ class EquilUiTest : AbstractPumpUiTest() {
     /**
      * Acceptance R14, run on the emulator: no alarm that does no harm could be made on the desk Equil, and the AAPS side is
      * the same. An Equil alarm comes from the pump log and is an event (`EquilAlerts`): its card rings, and its alarm
-     * screen has "Silence alarm", which answers it and ends it in AAPS, and "Mute for 5 minutes", which quiets it and
-     * brings it back in 5 minutes. A blockage twice: once answered, the next one is a new alarm.
+     * screen has "Dismiss", which answers it and ends it in AAPS, and "Silence for 5 min", which quiets it and brings it
+     * back in 5 minutes. A blockage twice: once answered, the next one is a new alarm.
      */
     @Test
-    fun aPumpAlarmIsAnsweredOrMuted() {
+    fun aPumpAlarmIsDismissedOrSilenced() {
         val activity = ActivityScenario.launch(ComposeMainActivity::class.java)
         try {
             screen.waitForOverview()
@@ -42,14 +42,14 @@ class EquilUiTest : AbstractPumpUiTest() {
             scenario.awaitQueueIdle()
 
             raiseBlockage()
-            screen.clickButton(SILENCE_ALARM)
+            screen.clickButton(DISMISS)
             awaitAlarmScreenClosed()
-            scenario.awaitTrue("the answered alarm is over") { alertCards().isEmpty() }
+            scenario.awaitTrue("the dismissed alarm is over") { alertCards().isEmpty() }
 
             raiseBlockage()
-            screen.clickButton(MUTE_5_MIN)
+            screen.clickButton(SILENCE_5_MIN)
             awaitAlarmScreenClosed()
-            scenario.awaitTrue("the muted alarm keeps its card, without sound") { alertCards().size == 1 && alertCards().none { it.sound != null } }
+            scenario.awaitTrue("the silenced alarm keeps its card, without sound") { alertCards().size == 1 && alertCards().none { it.sound != null } }
         } catch (t: Throwable) {
             t.addSuppressed(IllegalStateException("On the screen: " + screen.logScreen("E2E_EquilAlarm")))
             throw t
@@ -62,12 +62,12 @@ class EquilUiTest : AbstractPumpUiTest() {
     private fun raiseBlockage() {
         assertWithMessage("the pump logs a blockage").that(scenario.control.raise(EmulatedAlarm.OCCLUSION)).isTrue()
         scenario.readStatusOnNewLink()
-        screen.waitForExactOrThrow(MUTE_5_MIN, COMMAND_TIMEOUT)
-        screen.waitForExactOrThrow(SILENCE_ALARM, COMMAND_TIMEOUT)
+        screen.waitForExactOrThrow(SILENCE_5_MIN, COMMAND_TIMEOUT)
+        screen.waitForExactOrThrow(DISMISS, COMMAND_TIMEOUT)
         scenario.awaitTrue("the card of the blockage rings") { alertCards().any { it.sound != null } }
     }
 
-    private fun awaitAlarmScreenClosed() = scenario.awaitTrue("the alarm screen closed") { device.findObject(By.text(SILENCE_ALARM)) == null }
+    private fun awaitAlarmScreenClosed() = scenario.awaitTrue("the alarm screen closed") { device.findObject(By.text(SILENCE_5_MIN)) == null }
 
     private fun alertCards() = testGraphs.notificationManager.notifications.value.filter { it.id == NotificationId.ALERT }
 
@@ -76,15 +76,15 @@ class EquilUiTest : AbstractPumpUiTest() {
     private companion object {
 
         const val PUMP_MANAGEMENT = "Pump"
-        const val MUTE_5_MIN = "Mute for 5 minutes"
-        const val SILENCE_ALARM = "Silence alarm"
+        const val SILENCE_5_MIN = "Silence for 5 min"
+        const val DISMISS = "Dismiss"
     }
 }
 
 /**
  * The Equil wizards and overview: PAIR (ASSEMBLE → BLE scan → PASSWORD → FILL → ATTACH → AIR → CONFIRM, the genuine ~13
- * command activation chain), History with both tabs, Suspend and Resume, CHANGE_INSULIN with the same infusion set (no
- * AIR step, the branch pairing never takes) and UNPAIR (DETACH → CONFIRM → result).
+ * command activation chain), History with both tabs, Suspend and Resume, CHANGE_INSULIN with the same infusion set
+ * (PURGE_AIR before ATTACH and no AIR step, the branch pairing never takes) and UNPAIR (DETACH → CONFIRM → result).
  *
  * The FILL/AIR "Next" only enables after its async command settles, so [ScreenDriver.openVia] retries there.
  */
@@ -139,7 +139,7 @@ object EquilScreens : PumpScreens {
         screen.waitForExactOrThrow("Suspend", COMMAND_TIMEOUT)
     }
 
-    /** A new reservoir in the same infusion set: no AIR step, and no cannula change recorded. */
+    /** A new reservoir in the same infusion set: the air is purged before the pump is attached, no AIR step after it. */
     override fun otherFlows(screen: ScreenDriver, scenario: PumpScenario) {
         screen.openVia("Change reservoir", expect = "Will you also put on a new infusion set")
         screen.click("No, only reservoir or battery")
@@ -149,7 +149,11 @@ object EquilScreens : PumpScreens {
         screen.openVia("Next", expect = "Please prime the reservoir")                // ASSEMBLE → FILL
         screen.click("Prime/Fill")
         screen.waitForVisibleOrThrow("Next", COMMAND_TIMEOUT)
-        screen.openVia("Next", expect = "attach the pump to the base")               // FILL → ATTACH
+        screen.openVia("Next", expect = "Purge air")                                 // FILL → PURGE_AIR
+        // "Purge air" is the title of the screen too. The text of "Next" is hidden while the command runs.
+        screen.clickButton("Purge air")
+        screen.waitForExactOrThrow("Next", COMMAND_TIMEOUT)
+        screen.openVia("Next", expect = "attach the pump to the base")               // PURGE_AIR → ATTACH
         screen.openVia("Next", expect = "to your body")                              // ATTACH → CONFIRM, no AIR
         screen.openVia("Finish", expect = pairedMark, attempts = 4, exact = true)    // back to the paired overview
         assertThat(scenario.control.state().suspended).isFalse()

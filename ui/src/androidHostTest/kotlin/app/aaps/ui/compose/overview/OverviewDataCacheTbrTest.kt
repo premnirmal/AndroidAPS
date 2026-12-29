@@ -99,6 +99,8 @@ internal class OverviewDataCacheTbrTest {
         whenever(persistenceLayer.observeChanges(EPS::class)).thenReturn(epsChanges)
         whenever(persistenceLayer.databaseClearedFlow).thenReturn(emptyFlow())
         whenever(persistenceLayer.getTemporaryBasalActiveAt(any())).thenAnswer { activeTb }
+        // The first load reads all parts. A mock answers null here, and the error would then fail a later test.
+        whenever(persistenceLayer.getApsResults(any(), any())).thenReturn(emptyList())
         whenever(profileFunction.getProfile()).thenReturn(mock<EffectiveProfile>())
         whenever(profileFunction.getProfileName()).thenReturn("Test")
         whenever(profileFunction.getUnits()).thenReturn(GlucoseUnit.MGDL)

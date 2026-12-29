@@ -36,7 +36,7 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalAapsScale
 import app.aaps.core.ui.compose.icons.IcQuestion
 import app.aaps.core.ui.compose.stringResource
-import app.aaps.ui.compose.overview.SmbState
+import app.aaps.core.interfaces.overview.SmbState
 import app.aaps.ui.compose.overview.graphs.TriangleShape
 
 /**

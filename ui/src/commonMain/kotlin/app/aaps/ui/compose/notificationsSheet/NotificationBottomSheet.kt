@@ -28,8 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +43,7 @@ import app.aaps.core.interfaces.notifications.NotificationCategory
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.AapsListItem
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalDateUtil
@@ -53,9 +54,11 @@ import app.aaps.core.ui.compose.icons.IcPluginMaintenance
 import app.aaps.core.ui.compose.icons.IcPluginNsClient
 import app.aaps.core.ui.compose.icons.IcPluginVirtualPump
 import app.aaps.core.ui.compose.icons.IcProfile
+import app.aaps.core.ui.compose.rememberFullSheetState
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.core.ui.compose.stringResourceOrNull
 import app.aaps.ui.UiStrings
+import app.aaps.ui.activities.EveryPhoneBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,7 +80,7 @@ fun NotificationBottomSheet(
     onOpenAlertKinds: (() -> Unit)? = null
 ) {
     val dateUtil = LocalDateUtil.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberFullSheetState()
 
     ModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -132,8 +135,19 @@ fun NotificationBottomSheet(
                 Box(modifier = Modifier.animateItem()) {
                     NotificationItem(
                         notification = notification,
-                        onDismiss = { onDismissNotification(notification) },
-                        onActionClick = { onNotificationActionClick(notification) }
+                        // An alert is answered, and a BG alarm goes on every phone then; any other card is only removed
+                        onDismiss = notification.alertCard?.onDismiss ?: { onDismissNotification(notification) },
+                        onActionClick = {
+                            onNotificationActionClick(notification)
+                            onDismissNotification(notification)
+                        },
+                        // The alarm screen is in its place, not on top of it
+                        onOpen = notification.alertCard?.onOpen?.let { open ->
+                            {
+                                onDismissSheet()
+                                open()
+                            }
+                        }
                     )
                 }
             }
@@ -145,7 +159,9 @@ fun NotificationBottomSheet(
 private fun NotificationItem(
     notification: AapsNotification,
     onDismiss: () -> Unit,
-    onActionClick: () -> Unit
+    onActionClick: () -> Unit,
+    /** A tap on the card, or null: it is not for tapping. */
+    onOpen: (() -> Unit)?
 ) {
     val dateUtil = LocalDateUtil.current
     val levelColor = notification.level.toColor()
@@ -158,7 +174,7 @@ private fun NotificationItem(
     val levelState = stringResourceOrNull(notification.level.toDescription())
 
     Column {
-        ListItem(
+        AapsListItem(
             leadingContent = {
                 Icon(
                     imageVector = categoryIcon,
@@ -172,11 +188,9 @@ private fun NotificationItem(
             supportingContent = {
                 Text(text = dateUtil.timeString(notification.date))
             },
-            modifier = if (levelState != null) {
-                Modifier.semantics { stateDescription = levelState }
-            } else {
-                Modifier
-            }
+            modifier = Modifier
+                .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+                .then(if (levelState != null) Modifier.semantics { stateDescription = levelState } else Modifier)
         )
         Row(
             modifier = Modifier
@@ -189,11 +203,11 @@ private fun NotificationItem(
                     ActionButton(text = action.buttonText, enabled = action.enabled) {
                         action.action()
                         onActionClick()
-                        onDismiss()
                     }
                 }
             } else {
-                ActionButton(text = CoreUiStrings.dismiss, onClick = onDismiss)
+                val everywhere = remember(notification) { notification.alertCard?.dismissesEverywhere?.invoke() ?: false }
+                ActionButton(text = CoreUiStrings.dismiss, everyPhone = everywhere, onClick = onDismiss)
             }
         }
     }
@@ -207,9 +221,11 @@ private fun NotificationItem(
  * Not [enabled] is a button whose step is running (`NotificationAction.enabled`): it cannot be pressed, and a small
  * ring in front of its label shows that work is going on. A pump takes some seconds for a step, and with no sign of
  * it the button was pressed a second time.
+ *
+ * [everyPhone]: it acts on every paired phone, so it has the phone badge.
  */
 @Composable
-private fun RowScope.ActionButton(text: TextRef, enabled: Boolean = true, onClick: () -> Unit) {
+private fun RowScope.ActionButton(text: TextRef, enabled: Boolean = true, everyPhone: Boolean = false, onClick: () -> Unit) {
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
@@ -225,6 +241,7 @@ private fun RowScope.ActionButton(text: TextRef, enabled: Boolean = true, onClic
             Spacer(Modifier.width(AapsSpacing.medium))
         }
         Text(text = stringResource(text), textAlign = TextAlign.Center)
+        EveryPhoneBadge(everyPhone)
     }
 }
 

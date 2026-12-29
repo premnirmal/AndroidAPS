@@ -3,6 +3,7 @@ package app.aaps.pump.equil.manager
 import androidx.annotation.VisibleForTesting
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.data.time.CalendarTime
 import app.aaps.core.data.time.SystemTimeZone
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.concurrent.AapsLock
@@ -117,7 +118,9 @@ class EquilManager(
     val lastConnectionFlow = MutableStateFlow(0L)
     val lastBolusTimeFlow = MutableStateFlow<Long?>(null)
     val lastBolusAmountFlow = MutableStateFlow<Double?>(null)
-    val reservoirFlow = MutableStateFlow(0.0)
+
+    /** What the pump has left. null = not known, see [syncReservoirFlow]; 0 = empty. */
+    val reservoirFlow = MutableStateFlow<Double?>(null)
     val batteryFlow = MutableStateFlow<Int?>(null)
 
     /**
@@ -395,7 +398,7 @@ class EquilManager(
     suspend fun bolus(detailedBolusInfo: DetailedBolusInfo, bolusProfile: BolusProfile): PumpEnactResult {
         val result = pumpEnactResultProvider()
         try {
-            // Clamped to the tested range: a broken value must never send a bolus faster than 12 U/min.
+            // Clamped to the range of the setting: no stored value may send a faster bolus, the pump gives too little (#5869).
             val speedKey = EquilIntPreferenceKey.EquilBolusSpeed
             val secondsPerUnit = preferences.get(speedKey).coerceIn(speedKey.min, speedKey.max)
             val command = CmdLargeBasalSet(detailedBolusInfo.insulin, aapsLogger, preferences, this, secondsPerUnit)
@@ -822,10 +825,19 @@ class EquilManager(
     private fun syncOverviewFlows() {
         val state = equilState ?: return
         lastConnectionFlow.value = state.lastDataTime
-        reservoirFlow.value = state.currentInsulin.toDouble()
+        syncReservoirFlow()
         batteryFlow.value = state.battery
         lastBolusTimeFlow.value = state.bolusRecord?.startTime
         lastBolusAmountFlow.value = state.bolusRecord?.amount
+    }
+
+    /**
+     * The level is known only for a pump that is set up. Before the state is loaded, with no pump, and while the pump is
+     * paired or its reservoir is changed, a 0 would read as an empty reservoir: automations on a low level ran at each
+     * app start (#5768).
+     */
+    private fun syncReservoirFlow() {
+        reservoirFlow.value = if (isActivationCompleted()) equilState?.currentInsulin?.toDouble() else null
     }
 
     fun hasPodState(): Boolean = equilState != null // 0x0=discarded
@@ -919,7 +931,7 @@ class EquilManager(
     fun setCurrentInsulin(currentInsulin: Int) {
         equilState?.currentInsulin = currentInsulin
         storePodState()
-        reservoirFlow.value = currentInsulin.toDouble()
+        syncReservoirFlow()
     }
 
     fun setStartInsulin(startInsulin: Int) {
@@ -1025,6 +1037,7 @@ class EquilManager(
     fun setActivationProgress(activationProgress: ActivationProgress) {
         equilState?.activationProgress = activationProgress
         storePodState()
+        syncReservoirFlow()
     }
 
     fun getActivationProgress(): ActivationProgress {
@@ -1116,7 +1129,7 @@ class EquilManager(
         val type = data[21].toInt() and 0xff
         val level = data[22].toInt() and 0xff
         val parm = data[23].toInt() and 0xff
-        val eventTime = EquilTime.pumpMillis(year, month, day, hour, min, second)
+        val eventTime = CalendarTime.millis(year, month, day, hour, min, second)
         val equilHistoryPump = EquilHistoryPump()
         equilHistoryPump.battery = battery
         equilHistoryPump.insulin = insulin

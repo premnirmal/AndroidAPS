@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.aaps.core.data.time.SystemTimeZone
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
@@ -54,7 +55,7 @@ import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.stats.viewmodels.StatsUiState
 import app.aaps.ui.compose.stats.viewmodels.StatsViewModel
 import kotlin.time.Instant
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 
 private val trioStatsRanges = listOf(
@@ -426,11 +427,11 @@ private fun TrioInsulinBarChart(
 
 @Composable
 private fun trioInsulinPointLabel(timestamp: Long, range: TrioStatsRange): String {
-    val time = Instant.fromEpochMilliseconds(timestamp).toLocalDateTime(TimeZone.currentSystemDefault())
+    val time = Instant.fromEpochMilliseconds(timestamp).toLocalDateTime(SystemTimeZone.current())
     return if (range.usesHourlyBuckets) {
         stringResource(UiStrings.trio_stats_time_label, time.hour)
     } else {
-        stringResource(UiStrings.trio_stats_date_label, time.monthNumber, time.dayOfMonth)
+        stringResource(UiStrings.trio_stats_date_label, time.month.number, time.day)
     }
 }
 
@@ -578,11 +579,11 @@ private fun TrioCarbBarChart(
 
 @Composable
 private fun trioCarbPointLabel(timestamp: Long, range: TrioStatsRange): String {
-    val time = Instant.fromEpochMilliseconds(timestamp).toLocalDateTime(TimeZone.currentSystemDefault())
+    val time = Instant.fromEpochMilliseconds(timestamp).toLocalDateTime(SystemTimeZone.current())
     return if (range.usesHourlyBuckets) {
         stringResource(UiStrings.trio_stats_time_label, time.hour)
     } else {
-        stringResource(UiStrings.trio_stats_date_label, time.monthNumber, time.dayOfMonth)
+        stringResource(UiStrings.trio_stats_date_label, time.month.number, time.day)
     }
 }
 

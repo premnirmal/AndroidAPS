@@ -21,7 +21,7 @@ enum class LongNonKey(
      * records stamped before it. Another phone's value would silently drop a stretch of this pump's
      * history, or accept a stretch that belongs to a different one.
      */
-    ActivePumpChangeTimestamp("active_pump_change_timestamp", 0L, exportable = false    ),
+    ActivePumpChangeTimestamp("active_pump_change_timestamp", 0L, exportable = false),
     LastCleanupRun("last_cleanup_run", 0L),
     LastLoopRunTimestamp("last_loop_run_timestamp", 0L, exportable = false),
     LastPumpExpectedEndTimeMillis("last_pump_expected_end_time_millis", 0L, exportable = false),

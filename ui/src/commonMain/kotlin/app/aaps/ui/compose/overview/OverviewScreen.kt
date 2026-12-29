@@ -24,6 +24,7 @@ import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.notifications.AapsNotification
+import app.aaps.core.interfaces.overview.SmbState
 import app.aaps.core.interfaces.pump.BolusProgressState
 import app.aaps.core.ui.compose.PHONE_COLUMN_MIN_WIDTH_DP
 import app.aaps.core.ui.compose.TABLET_MIN_SW_DP
@@ -300,8 +301,7 @@ fun OverviewScreen(
         )
 
         NotificationFab(
-            notificationCount = visibleNotifications.size,
-            highestLevel = visibleNotifications.minByOrNull { it.level.ordinal }?.level,
+            notifications = visibleNotifications,
             onClick = { showNotificationSheet = true },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

@@ -20,6 +20,7 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringKey
+import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.implementation.pump.PumpWithConcentrationImpl
 import app.aaps.plugins.aps.openAPSAMA.DetermineBasalAMA
 import app.aaps.plugins.aps.openAPSAMA.OpenAPSAMAPlugin
@@ -184,9 +185,9 @@ class ConstraintsCheckerImplTest : TestBaseWithProfile() {
         whenever(preferences.get(BooleanKey.ApsUseSmb)).thenReturn(false)
         whenever(loop.runningMode()).thenReturn(RM.Mode.OPEN_LOOP)
 //        whenever(constraintChecker.isClosedLoopAllowed()).thenReturn(ConstraintObject(true))
-        val c = constraintChecker.isSMBModeEnabled()
-        assertThat(c.reasonList).hasSize(2)
-        assertThat(c.mostLimitedReasonList).hasSize(2)
+        val c = constraintChecker.isSMBModeEnabled(ConstraintObject(true, aapsLogger))
+        assertThat(c.reasonList).hasSize(3) // 2x Safety & Objectives
+        assertThat(c.mostLimitedReasonList).hasSize(3) // 2x Safety & Objectives
         assertThat(c.value()).isFalse()
     }
 

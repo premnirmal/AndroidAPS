@@ -1,5 +1,6 @@
 package app.aaps.plugins.eversense
 
+import app.aaps.core.interfaces.alerts.AlertCard
 import app.aaps.core.interfaces.notifications.AapsNotification
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationAction
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.time.Duration
 
@@ -74,6 +76,7 @@ internal class FakeBleLink(override val device: DeviceId, val is365: Boolean) : 
 
     override fun maxWriteLength(type: WriteType): Int = MTU - 3
     override suspend fun subscribe(characteristic: CharacteristicId, kind: Subscription, timeout: Duration): BleResult<Unit> = subscribeResult
+    override suspend fun unsubscribe(characteristic: CharacteristicId, timeout: Duration): BleResult<Unit> = BleResult.Ok(Unit)
 
     override suspend fun write(characteristic: CharacteristicId, data: ByteArray, type: WriteType, timeout: Duration): BleResult<Unit> {
         if (_state.value != LinkState.Up) return BleResult.Failed(BleFailure(BleFailure.Kind.NO_LINK))
@@ -148,7 +151,14 @@ internal class FakeBleCentral : BleCentral {
     /** What a scan finds, before the scan's filter */
     val advertisements = mutableListOf<Advertisement>()
 
-    override fun scan(filter: ScanFilter): Flow<Advertisement> = advertisements.filter(filter::matches).asFlow()
+    /** What a scan gives, before the scan's filter: by default [advertisements], and then it ends. */
+    var scanned: () -> Flow<Advertisement> = { advertisements.asFlow() }
+    var scans = 0
+
+    override fun scan(filter: ScanFilter): Flow<Advertisement> {
+        scans++
+        return scanned().filter(filter::matches)
+    }
 
     override suspend fun connect(device: DeviceId, options: ConnectOptions): BleResult<BleLink> {
         connects += options
@@ -257,7 +267,7 @@ internal class RecordingNotificationManager : NotificationManager {
 
     override fun post(
         id: NotificationId, text: String, level: NotificationLevel, date: Long, validTo: Long, sound: AlarmSound?,
-        actions: List<NotificationAction>, validityCheck: (() -> Boolean)?, alarmTitle: String?, canMute: Boolean, tellWatch: Boolean, breakThroughDnd: Boolean, ringtoneUri: String?,
+        actions: List<NotificationAction>, validityCheck: (() -> Boolean)?, alarmTitle: String?, alertCard: AlertCard?, tellWatch: Boolean, breakThroughDnd: Boolean, ringtoneUri: String?,
         systemText: String?,
         vibrateOnly: Boolean
     ): NotificationHandle = record(id, text, level, sound)
