@@ -61,10 +61,6 @@ class LoopTest : AapsInstrumentedTest() {
         iobCobCalculator.clearCache()
         runBlocking { persistenceLayer.clearDatabases() }
         (profileFunction as ProfileFunctionImpl).cache.clear()
-        // Step 1 needs the first objective not started. tearDown sets that too, but preferences are saved in
-        // the background: a process that ends right after the test, or crashes in it, kept it started, and
-        // the loop then ran open instead of disabled.
-        objectivesPlugin.objectives.forEach { it.startedOn = 0 }
         loop.lastRun = null
     }
 
