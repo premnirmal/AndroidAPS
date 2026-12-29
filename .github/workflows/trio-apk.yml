@@ -1,0 +1,124 @@
+name: Trio APK
+
+# Builds the full release APK of the branch it runs on (normally `trio`) and signs it with your own
+# key. The signed APK is kept on the run as an artifact, so you can download it from the run page.
+#
+# Android installs it over an existing AAPS only when the key matches, so the secrets must
+# come from the keystore your current build was signed with:
+#   KEYSTORE_BASE64    the keystore.jks file, base64 encoded
+#   KEYSTORE_PASSWORD  key.store.password from keystore.properties
+#   KEY_ALIAS          key.alias.alias from keystore.properties
+#   KEY_PASSWORD       key.alias.password from keystore.properties
+on:
+  push:
+    branches: [ trio ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trio-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build signed full release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - name: Check the signing secrets
+        run: |
+          missing=0
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "❌ Secret $name is not set"
+              missing=1
+            fi
+          done
+          if [ "$missing" = 1 ]; then
+            echo "Add the missing secrets under Settings > Secrets and variables > Actions, then run again."
+            exit 1
+          fi
+
+      - name: Decode keystore file
+        run: |
+          mkdir -p "$RUNNER_TEMP/keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore/keystore.jks"
+
+      - name: Check keystore, alias and passwords
+        run: |
+          echo "test" > dummy.txt
+          zip -q dummy.jar dummy.txt
+          if ! jarsigner \
+              -keystore "$RUNNER_TEMP/keystore/keystore.jks" \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              dummy.jar "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "❌ KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS or KEY_PASSWORD is wrong"
+            rm -f dummy.txt dummy.jar
+            exit 1
+          fi
+          rm -f dummy.txt dummy.jar
+          echo "✅ Keystore, alias and passwords are valid"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Add swap on small runners
+        run: |
+          # A private repository gets an 8 GB runner, which the build outgrows; a public one gets 16 GB.
+          if [ "$(free -m | awk '/^Mem:/{print $2}')" -lt 12000 ]; then
+            DIR=$(df --output=avail,target / /mnt 2>/dev/null | tail -n +2 | sort -rn | head -1 | awk '{print $2}')
+            sudo fallocate -l 6G "$DIR/build-swap" && sudo chmod 600 "$DIR/build-swap" && sudo mkswap "$DIR/build-swap" && sudo swapon "$DIR/build-swap"
+          fi
+
+      - name: Build APK
+        # One Kotlin compile per core, inside the Gradle process, so the build fits in the memory of the runner.
+        run: |
+          ./gradlew :app:assembleFullRelease \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:+UseParallelGC -Xss4m" \
+            -Dkotlin.daemon.jvm.options="-Xmx2g" \
+            -Dkotlin.compiler.execution.strategy="in-process" \
+            -Dorg.gradle.workers.max=4 \
+            -Dorg.gradle.caching=true \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/keystore/keystore.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+
+      - name: Name the APK
+        run: |
+          NAME="aaps-trio-$(git rev-parse --short HEAD).apk"
+          mv app/build/outputs/apk/full/release/*.apk "$NAME"
+          echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Keep the APK on the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Remove keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keystore"
