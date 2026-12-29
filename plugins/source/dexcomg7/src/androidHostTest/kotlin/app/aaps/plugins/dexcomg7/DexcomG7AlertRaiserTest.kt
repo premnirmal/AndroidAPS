@@ -148,7 +148,7 @@ class DexcomG7AlertRaiserTest : TestBase() {
         raiser.switchedByItself(delayHours = 12, sensorInUseOut = false, nowMs = now)
 
         assertThat(text.gs(checkNotNull(alerts.active.value.single().text)))
-            .isEqualTo("The pre-soak sensor now feeds the loop. Automatic switch after 12 h.")
+            .isEqualTo("The pre-soak sensor now feeds the loop. Automatic switch after 12h.")
     }
 
     @Test

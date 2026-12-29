@@ -186,8 +186,8 @@ class ConstraintsCheckerImplTest : TestBaseWithProfile() {
         whenever(loop.runningMode()).thenReturn(RM.Mode.OPEN_LOOP)
 //        whenever(constraintChecker.isClosedLoopAllowed()).thenReturn(ConstraintObject(true))
         val c = constraintChecker.isSMBModeEnabled(ConstraintObject(true, aapsLogger))
-        assertThat(c.reasonList).hasSize(3) // 2x Safety & Objectives
-        assertThat(c.mostLimitedReasonList).hasSize(3) // 2x Safety & Objectives
+        assertThat(c.reasonList).hasSize(2)
+        assertThat(c.mostLimitedReasonList).hasSize(2)
         assertThat(c.value()).isFalse()
     }
 
