@@ -140,7 +140,11 @@ sealed class AppRoute(val route: String) {
 
         fun createRoute(fromSetupWizard: Boolean = false) = if (fromSetupWizard) "scan_master_qr?wizard=true" else "scan_master_qr"
     }
-    data object TrioTreatments : AppRoute("trio_treatments")
+    data object TrioTreatments : AppRoute("trio_treatments?mode={mode}") {
+
+        fun createRoute(mode: ScreenMode) = "trio_treatments?mode=${mode.name}"
+    }
+
     data object TrioTreatmentList : AppRoute("trio_treatment_list")
     data object TrioHistory : AppRoute("trio_history")
     data object TrioStats : AppRoute("trio_stats")

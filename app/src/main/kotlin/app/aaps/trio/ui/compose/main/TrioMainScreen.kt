@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.notifications.AapsNotification
@@ -44,6 +46,7 @@ import app.aaps.ui.compose.overview.TrioOverviewModel
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
 import app.aaps.ui.compose.overview.graphs.GraphViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -68,7 +71,6 @@ fun TrioMainScreen(
     onStopBolus: () -> Unit
 ) {
     val cobUiState by chipsViewModel.cobUiState.collectAsStateWithLifecycle()
-    val sensorInfo by mainViewModel.sensorInfo.collectAsStateWithLifecycle()
     val activeSceneState by mainViewModel.activeSceneState.collectAsStateWithLifecycle()
     val sceneExpired by mainViewModel.sceneExpired.collectAsStateWithLifecycle()
     val masterReachable by mainViewModel.masterReachable.collectAsStateWithLifecycle()
@@ -76,6 +78,14 @@ fun TrioMainScreen(
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     // The glass bottom bar floats over the overview and shows it blurred behind itself.
     val backdrop = rememberGlassBackdrop()
+    val chartResetEvents = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Pressing Overview while it is already open resets the chart. During a tab change this screen
+    // is not resumed, so the press still navigates.
+    val selectTab: (TrioNavTab) -> Unit = { tab ->
+        if (tab == TrioNavTab.Overview && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) chartResetEvents.tryEmit(Unit)
+        else onTabSelected(tab)
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val previewMode = maxHeight < 500.dp
@@ -109,7 +119,7 @@ fun TrioMainScreen(
                         carbsRequired = cobUiState.carbsReq,
                         activeSceneCount = activeSceneCount,
                         onScenesClick = onScenesClick,
-                        onTabSelected = onTabSelected,
+                        onTabSelected = selectTab,
                         onAddClick = { showAddSheet = true },
                         backdrop = backdrop,
                         modifier = Modifier
@@ -141,6 +151,7 @@ fun TrioMainScreen(
                         profileCardTempTargetStateFlow = mainViewModel.profileCardTempTargetStateFlow,
                         calcProgressFlow = mainViewModel.calcProgressFlow,
                         graphViewModel = graphViewModel,
+                        chartResetEvents = chartResetEvents,
                         chipsViewModel = chipsViewModel,
                         onNavigate = onNavigate,
                         onTbrChipClick = mainViewModel::showTbrInfo,
@@ -165,8 +176,7 @@ fun TrioMainScreen(
                         bolusStateFlow = bolusStateFlow,
                         onStopBolus = onStopBolus,
                         timeInRangeTodayFlow = mainViewModel.timeInRangeToday,
-                        formatDuration = mainViewModel::formatDuration,
-                        sensorInfo = sensorInfo
+                        formatDuration = mainViewModel::formatDuration
                     )
                 )
 

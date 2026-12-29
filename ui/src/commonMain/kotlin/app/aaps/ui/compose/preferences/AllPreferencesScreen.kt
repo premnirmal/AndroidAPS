@@ -17,6 +17,7 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,9 @@ import app.aaps.core.ui.compose.preference.rememberPreferenceSectionState
 import app.aaps.core.ui.compose.preference.verticalScrollIndicators
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.search.BuiltInSearchables
+import app.aaps.ui.search.SearchIndexEntry
+import app.aaps.ui.search.SearchViewModel
+import app.aaps.ui.search.SearchableContent
 import kotlinx.coroutines.launch
 
 /**
@@ -68,6 +72,8 @@ import kotlinx.coroutines.launch
  * @param modifier Modifier applied to the preference list
  * @param onConfigurationClick Optional action shown at the bottom of the settings list
  * @param onOpenSimpleMode opens the Simple mode switch from the Simple mode banner
+ * @param searchViewModel Shows the search over the settings list while it is active. Only used without the top bar
+ * @param onSearchResultClick Called when a search result is clicked
  */
 @Composable
 fun AllPreferencesScreen(
@@ -82,11 +88,15 @@ fun AllPreferencesScreen(
     onConfigurationClick: (() -> Unit)? = null,
     onManageClick: (() -> Unit)? = null,
     onMaintenanceClick: (() -> Unit)? = null,
-    onOpenSimpleMode: (() -> Unit)? = null
+    onOpenSimpleMode: (() -> Unit)? = null,
+    searchViewModel: SearchViewModel? = null,
+    onSearchResultClick: (SearchIndexEntry) -> Unit = {}
 ) {
     val preferences = LocalPreferences.current
     val trioMode by preferences.observe(BooleanKey.GeneralTrioMode).collectAsStateWithLifecycle()
     val config = LocalConfig.current
+    // Read here and not only in the search area: a plugin switched from the results changes the list below.
+    val searchState = searchViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     // Look up plugins by interface
     val autotunePlugin = activePlugin.getSpecificPluginsListByInterface(Autotune::class).firstOrNull()
 
@@ -175,6 +185,11 @@ fun AllPreferencesScreen(
     val listState = rememberLazyListState()
     val sectionState = rememberPreferenceSectionState()
 
+    // The search button is in the top bar, so it can be pressed while a sub screen is open.
+    // Close the sub screen then, or the search would stay hidden behind it.
+    val isSearchActive = searchState?.isSearchActive == true
+    LaunchedEffect(isSearchActive) { if (isSearchActive) composeScreen = null }
+
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = composeScreen != null,
@@ -196,10 +211,10 @@ fun AllPreferencesScreen(
         LocalNavigateToCompose provides { screen -> composeScreen = screen }
     ) {
         ProvidePreferenceTheme {
-            val content: @Composable (PaddingValues) -> Unit = { paddingValues ->
+            val content: @Composable (PaddingValues, Modifier) -> Unit = { paddingValues, listModifier ->
                 LazyColumn(
                     modifier = Modifier
-                        .then(modifier)
+                        .then(listModifier)
                         .fillMaxSize()
                         .padding(paddingValues)
                         .verticalScrollIndicators(listState),
@@ -291,10 +306,19 @@ fun AllPreferencesScreen(
                             }
                         )
                     },
-                    content = content
+                    content = { paddingValues -> content(paddingValues, modifier) }
                 )
+            } else if (searchViewModel != null && searchState != null) {
+                SearchableContent(
+                    searchUiState = searchState,
+                    searchViewModel = searchViewModel,
+                    onResultClick = onSearchResultClick,
+                    modifier = modifier
+                ) {
+                    content(PaddingValues(), Modifier)
+                }
             } else {
-                content(PaddingValues())
+                content(PaddingValues(), modifier)
             }
         }
     }

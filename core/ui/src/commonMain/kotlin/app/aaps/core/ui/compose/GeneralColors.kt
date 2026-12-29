@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
  * @property trioBgHighThreshold Static high threshold colour from Trio iOS (purple)
  * @property trioBgLowThreshold Static low threshold colour from Trio iOS (red)
  * @property trioCarbs Color for carbohydrate bars in the Trio statistics screen (orange)
+ * @property trioHeartRate Color for the heart rate band under the Trio glucose chart (red)
  * @property originalBgValue Color for regular CGM BG readings (white/outlined dots)
  * @property iobPrediction Color for IOB-based BG predictions (blue)
  * @property cobPrediction Color for COB-based BG predictions (orange)
@@ -94,6 +95,7 @@ data class GeneralColors(
     val trioSmb: Color,
     val trioManualBolus: Color,
     val trioCarbs: Color,
+    val trioHeartRate: Color,
     val originalBgValue: Color,
     val iobPrediction: Color,
     val cobPrediction: Color,
@@ -170,6 +172,7 @@ val LightGeneralColors = GeneralColors(
     trioSmb = Color(0xFF007AFF),
     trioManualBolus = Color(0xFF00C7BE),
     trioCarbs = Color(0xFFFF9500),
+    trioHeartRate = Color(0xFF880E4F),
     originalBgValue = Color(0xFFFFFFFF),     // white for regular CGM readings (matches originalBgValueColor attr)
     iobPrediction = Color(0xFF1E88E5),       // blue for IOB predictions (matches iobColor attr)
     cobPrediction = Color(0xFFFB8C00),       // orange for COB predictions (matches cobColor attr)
@@ -242,6 +245,7 @@ val DarkGeneralColors = GeneralColors(
     trioSmb = Color(0xFF007AFF),
     trioManualBolus = Color(0xFF00C7BE),
     trioCarbs = Color(0xFFFF9500),
+    trioHeartRate = Color(0xFFFF6B81),
     originalBgValue = Color(0xFFFFFFFF),     // white for regular CGM readings (same in both modes)
     iobPrediction = Color(0xFF64B5F6),       // lighter blue for IOB predictions (dark mode)
     cobPrediction = Color(0xFFFFB74D),       // lighter orange for COB predictions (dark mode)

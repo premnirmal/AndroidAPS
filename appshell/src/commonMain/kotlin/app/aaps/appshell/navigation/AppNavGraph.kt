@@ -121,8 +121,9 @@ import app.aaps.ui.compose.treatmentDialog.TreatmentDialogScreen
 import app.aaps.ui.compose.treatments.TreatmentsScreen
 import app.aaps.ui.compose.treatments.viewmodels.TreatmentsViewModel
 import app.aaps.ui.compose.wizardDialog.WizardDialogScreen
-import app.aaps.ui.UiStrings
 import app.aaps.ui.search.BuiltInSearchables
+import app.aaps.ui.search.SearchIndexEntry
+import app.aaps.ui.search.SearchViewModel
 import app.aaps.plugins.configuration.setupwizard.SWDefinition
 import app.aaps.plugins.configuration.setupwizard.SetupWizardScreen
 import kotlinx.coroutines.launch
@@ -192,6 +193,9 @@ fun NavGraphBuilder.appNavGraph(
         content: @Composable (PaddingValues) -> Unit
     ) -> Unit,
     aboutDialog: (@Composable (onDismiss: () -> Unit) -> Unit)? = null,
+    /** Null hides the search button in the Trio settings. */
+    searchViewModel: SearchViewModel? = null,
+    onSearchResultClick: (SearchIndexEntry) -> Unit = {},
     onManageClick: (() -> Unit)? = null,
     maintenanceViewModel: MaintenanceViewModel? = null,
     onMaintenanceDirectoryClick: () -> Unit = {},
@@ -558,6 +562,8 @@ fun NavGraphBuilder.appNavGraph(
             onNavigateToTrioTab = onNavigateToTrioTab,
             trioTabScaffold = trioTabScaffold,
             aboutDialog = aboutDialog,
+            searchViewModel = searchViewModel,
+            onSearchResultClick = onSearchResultClick,
             onManageClick = onManageClick,
             onMaintenanceClick = maintenanceViewModel?.let { { navController.navigate(AppRoute.Maintenance.route) } }
         )
@@ -1078,7 +1084,7 @@ private fun AutomationContentRoute(
 // `NavBackStackEntry.arguments` is a `Bundle` on Android but a `SavedState` in multiplatform
 // navigation, and only the SavedState API exists in shared code. These two keep the call sites
 // reading the way they did.
-private fun NavBackStackEntry.stringArg(key: String): String? =
+internal fun NavBackStackEntry.stringArg(key: String): String? =
     arguments?.read { if (contains(key)) getStringOrNull(key) else null }
 
 private fun NavBackStackEntry.booleanArg(key: String): Boolean =

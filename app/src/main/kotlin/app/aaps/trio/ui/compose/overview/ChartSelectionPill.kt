@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.WaterDrop
@@ -23,7 +24,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.aaps.core.ui.compose.AapsTheme
 
-/** Readout for the point being inspected on the chart: time, glucose, IOB and COB. */
+/**
+ * Readout for the point being inspected on the chart: time, glucose, IOB, COB and, when the heart
+ * rate band is shown, the heart rate. [heartRate] is null when the heart rate band is not shown.
+ */
 @Composable
 fun ChartSelectionPill(
     time: String,
@@ -32,6 +36,8 @@ fun ChartSelectionPill(
     iob: String,
     cob: String,
     modifier: Modifier = Modifier,
+    heartRate: String? = null,
+    heartRateColor: Color = Color.Unspecified,
 ) {
     val insulinColor = AapsTheme.generalColors.trioInsulin
     val carbColor = AapsTheme.generalColors.cobPrediction
@@ -49,6 +55,7 @@ fun ChartSelectionPill(
             PillItem(Icons.Filled.WaterDrop, glucose, glucoseColor)
             PillItem(Icons.Filled.Vaccines, iob, insulinColor)
             PillItem(Icons.Filled.Restaurant, cob, carbColor)
+            heartRate?.let { PillItem(Icons.Filled.Favorite, it, heartRateColor) }
         }
     }
 }

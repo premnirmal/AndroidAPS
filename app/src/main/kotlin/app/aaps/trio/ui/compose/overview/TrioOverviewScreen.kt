@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ArrowCircleRight
-import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CardDefaults
@@ -82,6 +81,7 @@ import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
+import app.aaps.core.interfaces.overview.graph.GraphConfig
 import app.aaps.core.interfaces.overview.graph.TbrState
 import app.aaps.core.interfaces.pump.BolusProgressState
 import app.aaps.core.interfaces.pump.PumpInsulin
@@ -90,6 +90,7 @@ import app.aaps.core.ui.UiMode
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalAapsScale
+import app.aaps.core.ui.compose.icons.IcInsulinVial
 import app.aaps.core.ui.compose.icons.IcLoopClosed
 import app.aaps.core.ui.compose.icons.IcLoopDisabled
 import app.aaps.core.ui.compose.icons.IcLoopDisconnected
@@ -99,7 +100,6 @@ import app.aaps.core.ui.compose.icons.IcLoopPaused
 import app.aaps.core.ui.compose.icons.IcLoopPausedDst
 import app.aaps.core.ui.compose.icons.IcLoopPausedPump
 import app.aaps.core.ui.compose.icons.IcLoopSuperbolus
-import app.aaps.core.ui.compose.icons.IcPumpCartridge
 import app.aaps.core.ui.compose.icons.IcQuestion
 import app.aaps.core.ui.compose.icons.IcTimerSand
 import app.aaps.core.ui.compose.loopColor
@@ -110,7 +110,6 @@ import app.aaps.ui.compose.notificationsSheet.toColor
 import app.aaps.ui.R
 import app.aaps.ui.compose.main.TempTargetChipState
 import app.aaps.ui.compose.main.TempTargetUiState
-import app.aaps.ui.compose.main.SensorInfo
 import app.aaps.ui.compose.notificationsSheet.NotificationBottomSheet
 import app.aaps.ui.compose.overview.BgInfoSection
 import app.aaps.ui.compose.overview.OverviewChipsColumn
@@ -123,8 +122,6 @@ import app.aaps.ui.compose.overview.chips.IobUiState
 import app.aaps.ui.compose.overview.chips.SceneBadge
 import app.aaps.ui.compose.overview.chips.SensitivityUiState
 import app.aaps.ui.compose.scenes.SceneIcons
-import java.time.ZonedDateTime
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.time.Clock
@@ -133,7 +130,6 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Instant
 import app.aaps.core.ui.R as CoreUiR
 
 @Composable
@@ -195,7 +191,7 @@ fun TrioOverviewScreen(
     val predictedText = predictions.lastOrNull()?.value?.let { value ->
         if (value >= 40.0) value.roundToInt().toString()
         else String.format(Locale.getDefault(), "%.1f", value)
-    } ?: stringResource(app.aaps.core.ui.R.string.value_unavailable_short)
+    } ?: stringResource(CoreUiR.string.value_unavailable_short)
 
     TrioOverviewContent(
         profileName = profileName,
@@ -222,12 +218,10 @@ fun TrioOverviewScreen(
         iobUiState = iobUiState,
         cobUiState = cobUiState,
         predictedText = predictedText,
-        sensorInfo = sensorInfo,
         onNavigate = onNavigate,
         onTbrChipClick = onTbrChipClick,
         onIobChipClick = onIobChipClick,
         onBgClick = onBgSourceClick,
-        onSensorInfoClick = onBgSourceClick,
         paddingValues = paddingValues,
         activeSceneState = activeSceneState,
         now = now,
@@ -250,10 +244,16 @@ fun TrioOverviewScreen(
         formatDuration = formatDuration,
         modifier = modifier,
         graphContent = { chartHeight ->
+            // The band is shown when a watch has sent heart rate, so nobody gets an empty graph.
+            val heartRate by graphViewModel.heartRateGraphFlow.collectAsStateWithLifecycle()
+            val heartRateShown = heartRate.segments.isNotEmpty()
             GlucoseChart(
                 graphViewModel = graphViewModel,
-                height = chartHeight + 20.dp,
-                modifier = Modifier.fillMaxWidth()
+                resetEvents = chartResetEvents,
+                // Leave room for the heart rate band below the chart
+                height = (if (heartRateShown) chartHeight - (GraphConfig.DEFAULT_GRAPH_HEIGHT_DP - 20).dp else chartHeight) + 20.dp,
+                modifier = Modifier.fillMaxWidth(),
+                heartRateEnabled = heartRateShown
             )
         }
     )
@@ -309,12 +309,10 @@ private fun TrioOverviewContent(
     iobUiState: IobUiState,
     cobUiState: CobUiState,
     predictedText: String,
-    sensorInfo: SensorInfo,
     onNavigate: (NavigationRequest) -> Unit,
     onTbrChipClick: () -> Unit,
     onIobChipClick: () -> Unit,
     onBgClick: () -> Unit,
-    onSensorInfoClick: () -> Unit,
     paddingValues: PaddingValues,
     activeSceneState: ActiveSceneState?,
     sceneExpired: Boolean,
@@ -378,7 +376,7 @@ private fun TrioOverviewContent(
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = bottomBarPadding)
-                .padding(AapsSpacing.medium),
+                .padding(start = AapsSpacing.medium, top = AapsSpacing.small, end = AapsSpacing.medium, bottom = AapsSpacing.medium),
             verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -422,8 +420,6 @@ private fun TrioOverviewContent(
                                     loopStoppedReason = loopStoppedReason,
                                     predictedText = predictedText,
                                     onClick = { showPredictionInfo = true },
-                                    sensorInfo = sensorInfo,
-                                    onSensorInfoClick = onSensorInfoClick,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -456,7 +452,7 @@ private fun TrioOverviewContent(
                                     size = bgInfoSize,
                                     modifier = Modifier.clickable(onClick = onBgClick),
                                     useGradientRing = true,
-                                    elevation = AapsSpacing.small
+                                    elevation = AapsSpacing.medium
                                 )
                             }
 
@@ -472,13 +468,13 @@ private fun TrioOverviewContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         MetricRow(
-                            label = stringResource(app.aaps.core.ui.R.string.iob),
+                            label = stringResource(CoreUiR.string.iob),
                             value = iobUiState.text,
                             onClick = onIobChipClick,
                             modifier = Modifier.weight(1f)
                         )
                         MetricRow(
-                            label = stringResource(app.aaps.core.ui.R.string.cob),
+                            label = stringResource(CoreUiR.string.cob),
                             value = cobUiState.text,
                             modifier = Modifier,
                             trailingContent = {
@@ -631,7 +627,7 @@ private fun TrioBgGlow(
             x = center.x + size.width * glowOffset,
             y = center.y
         )
-        val radius = size.width * 0.72f * glowScale
+        val radius = size.width * 0.62f * glowScale
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -706,15 +702,10 @@ private fun TrioOverviewScreenPreview() {
             iobUiState = IobUiState(text = "1.25 U", iobTotal = 1.25),
             cobUiState = CobUiState(text = "18g", cobValue = 18.0, carbsReq = 22),
             predictedText = "132",
-            sensorInfo = SensorInfo(
-                sourceName = "xDrip+",
-                startedAt = Clock.System.now().minus(13.days).minus(2.hours).toEpochMilliseconds()
-            ),
             onNavigate = {},
             onTbrChipClick = {},
             onIobChipClick = {},
             onBgClick = {},
-            onSensorInfoClick = {},
             paddingValues = PaddingValues(),
             activeSceneState = ActiveSceneState(
                 scene = Scene(id = "123", name = "Running"),
@@ -781,7 +772,7 @@ private fun TrioProfileCard(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val subtitle = if (profileName.isEmpty()) {
-        stringResource(app.aaps.core.ui.R.string.no_profile_set)
+        stringResource(CoreUiR.string.no_profile_set)
     } else {
         stringResource(
             R.string.trio_profile_summary,
@@ -811,7 +802,7 @@ private fun TrioAdjustmentCard(
     TrioStatusCard(
         title = stringResource(
             R.string.trio_active_adjustment,
-            tempTarget.reason?.text ?: stringResource(app.aaps.core.ui.R.string.temporary_target),
+            tempTarget.reason?.text ?: stringResource(CoreUiR.string.temporary_target),
             tempTarget.rangeText
         ),
         subtitle = tempTarget.remainingText,
@@ -1004,7 +995,7 @@ private fun TrioBolusingCard(
                 if (state.stopDeliveryEnabled && !state.stopPressed && state.percent < 100) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(app.aaps.core.ui.R.string.cancel),
+                        contentDescription = stringResource(CoreUiR.string.cancel),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -1055,7 +1046,7 @@ private fun TimeInRangeTodayCard(
                 Text(
                     text = timeInRange?.let {
                         stringResource(R.string.trio_time_in_range_percent, it.inRangePercent.roundToInt())
-                    } ?: stringResource(app.aaps.core.ui.R.string.value_unavailable_short),
+                    } ?: stringResource(CoreUiR.string.value_unavailable_short),
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -1071,6 +1062,12 @@ private fun TimeInRangeTodayCard(
     }
 }
 
+/**
+ * Space between the two rows of the pump column (left) and of the loop column (right). Both columns
+ * use this one value, so the rows line up on both sides of the glucose circle.
+ */
+private val StatusColumnSpacing = AapsSpacing.medium
+
 @Composable
 private fun LoopStatusAndPrediction(
     runningMode: RM.Mode?,
@@ -1079,15 +1076,13 @@ private fun LoopStatusAndPrediction(
     isLooping: Boolean,
     loopStoppedReason: String?,
     predictedText: String,
-    sensorInfo: SensorInfo?,
     onClick: () -> Unit,
-    onSensorInfoClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)
+        verticalArrangement = Arrangement.spacedBy(StatusColumnSpacing)
     ) {
         TrioLoopStatusPill(
             mode = runningMode,
@@ -1105,14 +1100,6 @@ private fun LoopStatusAndPrediction(
                 onClick = onClick
             ),
         )
-        sensorInfo?.let {
-            SensorAgeText(
-                sensorInfo = it,
-                modifier = Modifier.clickable(
-                    onClick = onSensorInfoClick
-                ),
-            )
-        }
     }
 }
 
@@ -1247,7 +1234,7 @@ private fun PumpEntryPoint(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)
+        verticalArrangement = Arrangement.spacedBy(StatusColumnSpacing)
     ) {
         Surface(
             modifier = Modifier.height(AapsSpacing.chipHeight),
@@ -1264,7 +1251,7 @@ private fun PumpEntryPoint(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (needsSetup) Icons.Default.Warning else IcPumpCartridge,
+                    imageVector = if (needsSetup) Icons.Default.Warning else IcInsulinVial,
                     contentDescription = null,
                     tint = if (needsSetup) MaterialTheme.colorScheme.error else reservoirColor,
                     modifier = Modifier.size(AapsSpacing.chipIconSize)
@@ -1288,14 +1275,14 @@ private fun PumpEntryPoint(
                     imageVector = Icons.Default.Warning,
                     contentDescription = null,
                     tint = AapsTheme.generalColors.statusCritical,
-                    modifier = Modifier.size(AapsSpacing.pumpStatusIconSize)
+                    modifier = Modifier.size(AapsSpacing.chipIconSize)
                 )
             } else if (timeRemainingText != null) {
                 Icon(
                     imageVector = IcTimerSand,
                     contentDescription = null,
                     tint = if (pumpExpiring) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(AapsSpacing.pumpStatusIconSize)
+                    modifier = Modifier.size(AapsSpacing.chipIconSize)
                 )
             }
             Text(
@@ -1340,41 +1327,6 @@ private fun PredictionText(
             text = predictedText,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun SensorAgeText(
-    sensorInfo: SensorInfo,
-    modifier: Modifier = Modifier
-) {
-    val now = Clock.System.now().toEpochMilliseconds()
-    val age = sensorInfo.startedAt?.let {
-        (now - it).coerceAtLeast(0L)
-    }
-    val ageText = age?.let {
-        stringResource(R.string.trio_sensor_age, it / 86_400_000L, (age / 3_600_000L) % 24)
-    } ?: stringResource(R.string.trio_sensor_age_unavailable)
-    val sensorOldOrUnavailable = age?.let {
-        it.milliseconds >= 13.days
-    } ?: true
-    Row(
-        modifier = modifier
-            .padding(horizontal = AapsSpacing.medium),
-        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Sensors,
-            contentDescription = null,
-            tint = if (sensorOldOrUnavailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(AapsSpacing.chipIconSize)
-        )
-        Text(
-            text = ageText,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (sensorOldOrUnavailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
         )
     }
 }

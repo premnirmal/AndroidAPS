@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import app.aaps.core.interfaces.overview.graph.BgType
 import app.aaps.core.interfaces.overview.graph.BasalGraphData
 import app.aaps.core.interfaces.overview.graph.BolusGraphPoint
 import app.aaps.core.interfaces.overview.graph.CobGraphData
+import app.aaps.core.interfaces.overview.graph.GraphConfig
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.IobGraphData
 import app.aaps.core.interfaces.overview.graph.TargetLineData
@@ -85,10 +87,13 @@ import app.aaps.core.ui.R as CoreUiR
 import app.aaps.ui.compose.overview.graphs.GraphViewModel
 import app.aaps.ui.compose.overview.graphs.ChartConfig
 import app.aaps.ui.compose.overview.graphs.allPoints
+import app.aaps.ui.compose.overview.graphs.chartTimeTicks
 import app.aaps.ui.compose.overview.graphs.graphClockChanges
 import app.aaps.ui.R
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import java.text.NumberFormat
@@ -110,12 +115,12 @@ private const val MIN_FLING_VELOCITY_PX_PER_SEC = 50f
 private val LEFT_GUTTER = 0.dp
 // Small inset so the Y-axis value labels are not flush against the very left edge. The labels are
 // drawn on top of the plot so there is no blank strip on the left.
-private val Y_LABEL_INSET = 2.dp
-private val BOTTOM_LABEL_GAP = 4.dp
-private val BOTTOM_SAFETY_MARGIN = 6.dp
+internal val Y_LABEL_INSET = 2.dp
+internal val BOTTOM_LABEL_GAP = 4.dp
+internal val BOTTOM_SAFETY_MARGIN = 6.dp
 private const val SCROLL_TO_LATEST_MILLIS = 700
 private const val INSPECT_MATCH_MILLIS = 300_000L
-private const val INSPECT_STATUS_WINDOW_MILLIS = 150_000L
+internal const val INSPECT_STATUS_WINDOW_MILLIS = 150_000L
 // How close (in pixels) a tap must land to a reading or bolus marker to select it.
 private const val TAP_MATCH_PX = 24f
 private val INSPECT_EDGE_ZONE = 44.dp
@@ -130,6 +135,8 @@ private val BOLUS_MARKER_TOP_MARGIN = 10.dp
 private const val BOLUS_VALUE_THRESHOLD_UNITS = 0.5
 // Smoothed readings further apart than this are not joined, so a sensor gap shows as a gap.
 private const val SMOOTHED_LINE_MAX_GAP_MILLIS = 15 * 60_000L
+// Height of the heart rate band under the glucose chart, the same as the old Vico heart rate graph.
+internal val HEART_RATE_BAND_HEIGHT = GraphConfig.DEFAULT_GRAPH_HEIGHT_DP.dp
 
 /**
  * The part of a time-sorted list within [start, end], found by binary search. When [includeBounds]
@@ -140,7 +147,7 @@ private const val SMOOTHED_LINE_MAX_GAP_MILLIS = 15 * 60_000L
  * drop both and the line would disappear while scrolling; keeping the bounding neighbours lets the
  * line span the full width at any scroll position.
  */
-private inline fun <T> List<T>.sliceByMillis(start: Long, end: Long, includeBounds: Boolean = false, millis: (T) -> Long): List<T> {
+internal inline fun <T> List<T>.sliceByMillis(start: Long, end: Long, includeBounds: Boolean = false, millis: (T) -> Long): List<T> {
     if (isEmpty()) return this
     var lo = 0
     var hi = size
@@ -261,12 +268,16 @@ private fun monotoneTangents(points: List<Offset>): FloatArray {
  * Pannable, pinch-zoomable glucose chart with fling and double-tap zoom (12h/6h/3h). Bands from top
  * to bottom: basal, glucose, IOB/COB. Adapted from TrioFollower's GlucoseChart to draw from the
  * existing AndroidAPS [GraphViewModel] data (user units, millisecond timestamps).
+ *
+ * Each event in [resetEvents] moves the chart back to its launch position and zoom.
  */
 @Composable
 fun GlucoseChart(
     graphViewModel: GraphViewModel,
+    resetEvents: Flow<Unit>,
     height: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    heartRateEnabled: Boolean = false
 ) {
     val readings by graphViewModel.bgReadingsFlow.collectAsStateWithLifecycle()
     val bucketedReadings by graphViewModel.bucketedDataFlow.collectAsStateWithLifecycle()
@@ -278,21 +289,27 @@ fun GlucoseChart(
     val iobData by graphViewModel.iobGraphFlow.collectAsStateWithLifecycle()
     val cobData by graphViewModel.cobGraphFlow.collectAsStateWithLifecycle()
     val targetLine by graphViewModel.targetLineFlow.collectAsStateWithLifecycle()
+    // The heart rate flow is only read when the heart rate band is shown
+    val heartRateSegments = if (heartRateEnabled) graphViewModel.heartRateGraphFlow.collectAsStateWithLifecycle().value.segments else null
 
-    GlucoseChartContent(
-        readings = readings,
-        bucketedReadings = bucketedReadings,
-        predictions = predictions,
-        chartConfig = chartConfig,
-        nowTimestamp = nowTimestamp,
-        treatments = treatments,
-        basal = basal,
-        iobData = iobData,
-        cobData = cobData,
-        targetLine = targetLine,
-        height = height,
-        modifier = modifier
-    )
+    Column(modifier = modifier) {
+        GlucoseChartContent(
+            readings = readings,
+            bucketedReadings = bucketedReadings,
+            predictions = predictions,
+            chartConfig = chartConfig,
+            nowTimestamp = nowTimestamp,
+            treatments = treatments,
+            basal = basal,
+            iobData = iobData,
+            cobData = cobData,
+            targetLine = targetLine,
+            resetEvents = resetEvents,
+            height = height,
+            heartRateSegments = heartRateSegments,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable
@@ -307,8 +324,10 @@ private fun GlucoseChartContent(
     iobData: IobGraphData,
     cobData: CobGraphData,
     targetLine: TargetLineData,
+    resetEvents: Flow<Unit>,
     height: Dp,
     modifier: Modifier = Modifier,
+    heartRateSegments: List<List<GraphDataPoint>>? = null,
     dateUtil: DateUtil = LocalDateUtil.current,
 ) {
     // bucketedReadings holds the smoothed values (see [app.aaps.core.data.iob.InMemoryGlucoseValue.recalculated]).
@@ -357,6 +376,7 @@ private fun GlucoseChartContent(
     val iobColor = colors.iobPrediction
     val cobColor = colors.cobPrediction
     val targetColor = colors.loopClosed
+    val heartRateColor = AapsTheme.generalColors.trioHeartRate
     val lowThresholdColor = colors.trioBgLowThreshold
     val highThresholdColor = colors.trioBgHighThreshold
     val lowColor = colors.bgLow
@@ -402,12 +422,14 @@ private fun GlucoseChartContent(
     // Resting position: "now" at 75% of the width, so the right 25% shows the future prediction.
     fun liveEdgeMillis(durationMillis: Long) = nowTimestamp + (durationMillis * FUTURE_POSITION_FRACTION).toLong()
 
-    var viewportDurationMillis by remember { mutableLongStateOf(DEFAULT_VIEWPORT_MILLIS) }
-    var viewportEndMillis by remember { mutableLongStateOf(liveEdgeMillis(DEFAULT_VIEWPORT_MILLIS)) }
+    // Saved, so the chart keeps its position and zoom when the user opens another screen and comes back.
+    var viewportDurationMillis by rememberSaveable { mutableLongStateOf(DEFAULT_VIEWPORT_MILLIS) }
+    var viewportEndMillis by rememberSaveable { mutableLongStateOf(liveEdgeMillis(DEFAULT_VIEWPORT_MILLIS)) }
     var canvasWidthPx by remember { mutableFloatStateOf(0f) }
     var flingJob by remember { mutableStateOf<Job?>(null) }
-    var zoomCycleIndex by remember { mutableIntStateOf(-1) }
-    var lastFollowedEndMillis by remember { mutableLongStateOf(viewportEndMillis) }
+    var resetJob by remember { mutableStateOf<Job?>(null) }
+    var zoomCycleIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var lastFollowedEndMillis by rememberSaveable { mutableLongStateOf(viewportEndMillis) }
     val timeZone = TimeZone.currentSystemDefault()
     val clockChanges = remember(viewportEndMillis, viewportDurationMillis, timeZone) {
         graphClockChanges(viewportEndMillis - viewportDurationMillis, viewportEndMillis, timeZone)
@@ -422,6 +444,7 @@ private fun GlucoseChartContent(
 
     val leftGutterPx = with(density) { LEFT_GUTTER.toPx() }
 
+    val currentNowTimestamp by rememberUpdatedState(nowTimestamp)
     val currentDataMinMillis by rememberUpdatedState(dataMinMillis)
     val currentDataMaxMillis by rememberUpdatedState(dataMaxMillis)
     val currentMaxViewportMillis by rememberUpdatedState(maxViewportMillis)
@@ -452,6 +475,10 @@ private fun GlucoseChartContent(
         cobPointsAsc
             .sliceByMillis(reading.timestamp - INSPECT_STATUS_WINDOW_MILLIS, reading.timestamp + INSPECT_STATUS_WINDOW_MILLIS) { it.timestamp }
             .minByOrNull { abs(it.timestamp - reading.timestamp) }?.value
+    }
+    val heartRateBlocks = remember(heartRateSegments) { heartRateSegments?.let { heartRateBlocks(it) } }
+    val selectedHeartRate = selectedReading?.let { reading ->
+        heartRateBlocks?.let { heartRateBlockAt(it, reading.timestamp) }
     }
     LaunchedEffect(inspectReading?.timestamp) {
         if (inspectReading != null) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -500,28 +527,69 @@ private fun GlucoseChartContent(
         viewportEndMillis = newEnd
     }
 
+    // A position saved long ago can be older than all data. The chart would be empty there, so start
+    // at the launch position instead.
+    LaunchedEffect(Unit) {
+        if (viewportEndMillis <= dataMinMillis) {
+            viewportDurationMillis = DEFAULT_VIEWPORT_MILLIS
+            viewportEndMillis = liveEdgeMillis(DEFAULT_VIEWPORT_MILLIS)
+            lastFollowedEndMillis = viewportEndMillis
+            zoomCycleIndex = -1
+        }
+    }
+
     // After each refresh, glide to the newest data when the viewport is still at the live edge.
     LaunchedEffect(nowTimestamp, forecastEndMillis) {
+        // A running reset already moves to the newest data.
+        if (resetJob?.isActive == true) return@LaunchedEffect
         val startEnd = viewportEndMillis
         val targetEnd = liveEdgeMillis(viewportDurationMillis)
         val atLiveEdge = startEnd >= lastFollowedEndMillis - LIVE_EDGE_TOLERANCE_MILLIS
         if (atLiveEdge && targetEnd != startEnd) {
             flingJob?.cancel()
-            lastFollowedEndMillis = targetEnd
             animate(0f, 1f, animationSpec = tween(SCROLL_TO_LATEST_MILLIS, easing = FastOutSlowInEasing)) { fraction, _ ->
-                viewportEndMillis = startEnd + ((targetEnd - startEnd) * fraction).toLong()
+                if (resetJob?.isActive != true) {
+                    viewportEndMillis = startEnd + ((targetEnd - startEnd) * fraction).toLong()
+                    // Updated on every frame, so the chart still follows if the glide is cut short.
+                    lastFollowedEndMillis = viewportEndMillis
+                }
             }
         }
     }
 
-    Box(
+    // Glide back to the launch position and zoom. The target is read on every frame, so a reading
+    // that arrives during the glide is included. After it the chart follows new data again.
+    LaunchedEffect(resetEvents) {
+        resetEvents.collect {
+            flingJob?.cancel()
+            resetJob?.cancel()
+            tapSelection = null
+            zoomCycleIndex = -1
+            val startEnd = viewportEndMillis
+            val startDuration = viewportDurationMillis
+            resetJob = coroutineScope.launch {
+                animate(0f, 1f, animationSpec = tween(SCROLL_TO_LATEST_MILLIS, easing = FastOutSlowInEasing)) { fraction, _ ->
+                    val targetEnd = currentNowTimestamp + restingFutureMillis
+                    lastFollowedEndMillis = targetEnd
+                    viewportDurationMillis = startDuration + ((DEFAULT_VIEWPORT_MILLIS - startDuration) * fraction).toLong()
+                    viewportEndMillis = startEnd + ((targetEnd - startEnd) * fraction).toLong()
+                }
+            }
+        }
+    }
+
+    // One gesture area for the glucose chart and the heart rate band below it, so panning,
+    // zooming, tapping and press-hold work on both and both always show the same time window.
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(height)
             .onSizeChanged { canvasWidthPx = it.width.toFloat() }
             .pointerInput(Unit) {
                 detectChartGestures(
-                    onTouchDown = { flingJob?.cancel() },
+                    onTouchDown = {
+                        flingJob?.cancel()
+                        resetJob?.cancel()
+                    },
                     onGesture = { centroid, pan, zoom ->
                         val chartWidthPx = canvasWidthPx - leftGutterPx
                         if (chartWidthPx > 0f) {
@@ -612,413 +680,432 @@ private fun GlucoseChartContent(
                 )
             },
     ) {
-        Canvas(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .semantics {
-                    if (clockChanges.isNotEmpty()) contentDescription = clockChangeDescription
-                },
+                .fillMaxWidth()
+                .height(height)
         ) {
-            val viewportStartMillis = viewportEndMillis - viewportDurationMillis
-            val sorted = readingsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
-            val rawSorted = rawReadingsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics {
+                        if (clockChanges.isNotEmpty()) contentDescription = clockChangeDescription
+                    },
+            ) {
+                val viewportStartMillis = viewportEndMillis - viewportDurationMillis
+                val sorted = readingsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
+                val rawSorted = rawReadingsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
 
-            val leftGutter = LEFT_GUTTER.toPx()
-            val chartWidth = size.width - leftGutter
+                val leftGutter = LEFT_GUTTER.toPx()
+                val chartWidth = size.width - leftGutter
 
-            val axisLabelHeight = textMeasurer.measure("00", style = TextStyle(fontSize = 10.sp)).size.height.toFloat()
-            val bottomAxisPx = BOTTOM_LABEL_GAP.toPx() + axisLabelHeight + BOTTOM_SAFETY_MARGIN.toPx()
+                val axisLabelHeight = textMeasurer.measure("00", style = TextStyle(fontSize = 10.sp)).size.height.toFloat()
+                val bottomAxisPx = BOTTOM_LABEL_GAP.toPx() + axisLabelHeight + BOTTOM_SAFETY_MARGIN.toPx()
 
-            val basalStripPx = BASAL_STRIP_HEIGHT.toPx()
-            val glucoseTop = basalStripPx + STRIP_TO_GLUCOSE_GAP.toPx()
-            val iobBottom = size.height - bottomAxisPx
-            val iobTop = iobBottom - IOB_STRIP_HEIGHT.toPx()
-            val glucoseBottom = iobTop - GLUCOSE_TO_IOB_GAP.toPx()
-            val glucoseChartHeight = (glucoseBottom - glucoseTop).coerceAtLeast(1f)
+                val basalStripPx = BASAL_STRIP_HEIGHT.toPx()
+                val glucoseTop = basalStripPx + STRIP_TO_GLUCOSE_GAP.toPx()
+                val iobBottom = size.height - bottomAxisPx
+                val iobTop = iobBottom - IOB_STRIP_HEIGHT.toPx()
+                val glucoseBottom = iobTop - GLUCOSE_TO_IOB_GAP.toPx()
+                val glucoseChartHeight = (glucoseBottom - glucoseTop).coerceAtLeast(1f)
 
-            // Leave 10% below and 20% above the visible readings and predictions.
-            val visibleValues = (sorted + rawSorted).map { it.value } +
-                visiblePredictions.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }.map { it.value }
-            // The axis always reaches the low and high marks, so the target band stays visible
-            val yMin = minOf(0.9 * (visibleValues.minOrNull() ?: lowMark), lowMark)
-            val yMax = maxOf(1.2 * (visibleValues.maxOrNull() ?: highMark), highMark)
-            val ySpan = (yMax - yMin).coerceAtLeast(0.1)
+                // Leave 10% below and 20% above the visible readings and predictions.
+                val visibleValues = (sorted + rawSorted).map { it.value } +
+                    visiblePredictions.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }.map { it.value }
+                // The axis always reaches the low and high marks, so the target band stays visible
+                val yMin = minOf(0.9 * (visibleValues.minOrNull() ?: lowMark), lowMark)
+                val yMax = maxOf(1.2 * (visibleValues.maxOrNull() ?: highMark), highMark)
+                val ySpan = (yMax - yMin).coerceAtLeast(0.1)
 
-            fun xFor(millis: Long): Float =
-                leftGutter + ((millis - viewportStartMillis).toFloat() / viewportDurationMillis) * chartWidth
+                fun xFor(millis: Long): Float =
+                    leftGutter + ((millis - viewportStartMillis).toFloat() / viewportDurationMillis) * chartWidth
 
-            fun yFor(value: Double): Float {
-                return glucoseBottom - (((value - yMin) / ySpan).toFloat()) * glucoseChartHeight
-            }
+                fun yFor(value: Double): Float {
+                    return glucoseBottom - (((value - yMin) / ySpan).toFloat()) * glucoseChartHeight
+                }
 
-            // Horizontal gridlines with value labels.
-            val yStep = chooseYGridStep(ySpan)
-            var yValue = ceil(yMin / yStep) * yStep
-            while (yValue < yMax) {
-                val y = yFor(yValue)
-                drawLine(
-                    color = gridColor.copy(alpha = 0.2f),
-                    start = Offset(leftGutter, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1.dp.toPx(),
-                )
-                val label = textMeasurer.measure(numberFormat.format(yValue), style = TextStyle(fontSize = 10.sp, color = labelColor))
-                drawText(label, topLeft = Offset(Y_LABEL_INSET.toPx(), y - label.size.height / 2f))
-                yValue += yStep
-            }
-
-            val dashLength = AapsSpacing.glucoseThresholdDashLength.toPx()
-            val thresholdDash = PathEffect.dashPathEffect(floatArrayOf(dashLength, dashLength))
-            if (lowMark in yMin..yMax) {
-                drawLine(
-                    color = lowThresholdColor,
-                    start = Offset(leftGutter, yFor(lowMark)),
-                    end = Offset(size.width, yFor(lowMark)),
-                    strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
-                    pathEffect = thresholdDash,
-                )
-            }
-            if (highMark in yMin..yMax) {
-                drawLine(
-                    color = highThresholdColor,
-                    start = Offset(leftGutter, yFor(highMark)),
-                    end = Offset(size.width, yFor(highMark)),
-                    strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
-                    pathEffect = thresholdDash,
-                )
-            }
-
-            // Time grid lines; spacing adapts to keep lines roughly a finger apart
-            val tickIntervalMillis = chooseTimeGridInterval(viewportDurationMillis, chartWidth)
-            var tick = (viewportStartMillis / tickIntervalMillis) * tickIntervalMillis
-            if (tick < viewportStartMillis) tick += tickIntervalMillis
-            while (tick <= viewportEndMillis) {
-                val x = xFor(tick)
-                if (tick !in clockChanges) {
+                // Horizontal gridlines with value labels.
+                val yStep = chooseYGridStep(ySpan)
+                var yValue = ceil(yMin / yStep) * yStep
+                while (yValue < yMax) {
+                    val y = yFor(yValue)
                     drawLine(
                         color = gridColor.copy(alpha = 0.2f),
+                        start = Offset(leftGutter, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                    val label = textMeasurer.measure(numberFormat.format(yValue), style = TextStyle(fontSize = 10.sp, color = labelColor))
+                    drawText(label, topLeft = Offset(Y_LABEL_INSET.toPx(), y - label.size.height / 2f))
+                    yValue += yStep
+                }
+
+                val dashLength = AapsSpacing.glucoseThresholdDashLength.toPx()
+                val thresholdDash = PathEffect.dashPathEffect(floatArrayOf(dashLength, dashLength))
+                if (lowMark in yMin..yMax) {
+                    drawLine(
+                        color = lowThresholdColor,
+                        start = Offset(leftGutter, yFor(lowMark)),
+                        end = Offset(size.width, yFor(lowMark)),
+                        strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
+                        pathEffect = thresholdDash,
+                    )
+                }
+                if (highMark in yMin..yMax) {
+                    drawLine(
+                        color = highThresholdColor,
+                        start = Offset(leftGutter, yFor(highMark)),
+                        end = Offset(size.width, yFor(highMark)),
+                        strokeWidth = AapsSpacing.glucoseThresholdStrokeWidth.toPx(),
+                        pathEffect = thresholdDash,
+                    )
+                }
+
+                // Time grid lines; spacing adapts to keep lines roughly a finger apart
+                for (tick in chartTimeTicks(viewportStartMillis, viewportEndMillis, chartWidth)) {
+                    val x = xFor(tick)
+                    if (tick !in clockChanges) {
+                        drawLine(
+                            color = gridColor.copy(alpha = 0.2f),
+                            start = Offset(x, 0f),
+                            end = Offset(x, iobBottom),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                    val label = textMeasurer.measure(dateUtil.timeString(tick), style = TextStyle(fontSize = 10.sp, color = labelColor))
+                    drawText(label, topLeft = Offset(x - label.size.width / 2f, iobBottom + BOTTOM_LABEL_GAP.toPx()))
+                }
+
+                // Current time line.
+                if (nowTimestamp in viewportStartMillis..viewportEndMillis) {
+                    val x = xFor(nowTimestamp)
+                    drawLine(
+                        color = labelColor.copy(alpha = 0.7f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, iobBottom),
+                        strokeWidth = 1.5.dp.toPx(),
+                    )
+                }
+
+                // Basal strip: 0 U/hr at the top, filled area grows downward.
+                val visibleBasal = basalSegments.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
+                fun basalYFor(rate: Double): Float =
+                    ((rate / basalCeiling).coerceIn(0.0, 1.0) * basalStripPx).toFloat()
+
+                if (visibleBasal.size >= 2) {
+                    val stripTop = 0f
+                    val fillPath = Path()
+                    val linePath = Path()
+                    visibleBasal.forEachIndexed { index, point ->
+                        val x = xFor(point.timestamp)
+                        val y = basalYFor(point.value)
+                        if (index == 0) {
+                            fillPath.moveTo(x, stripTop)
+                            fillPath.lineTo(x, y)
+                            linePath.moveTo(x, y)
+                        } else {
+                            // Step: hold the previous rate until this transition.
+                            val prevY = basalYFor(visibleBasal[index - 1].value)
+                            fillPath.lineTo(x, prevY)
+                            linePath.lineTo(x, prevY)
+                            fillPath.lineTo(x, y)
+                            linePath.lineTo(x, y)
+                        }
+                    }
+                    val lastX = xFor(visibleBasal.last().timestamp.coerceAtMost(viewportEndMillis))
+                    fillPath.lineTo(lastX, stripTop)
+                    fillPath.close()
+                    drawPath(fillPath, color = basalColor.copy(alpha = 0.3f))
+                    drawPath(linePath, color = basalColor, style = Stroke(width = 1.5.dp.toPx()))
+                }
+
+                if (activeProfileBasalRate != null && profileBasalLabel != null) {
+                    val y = basalYFor(activeProfileBasalRate)
+                    val label = textMeasurer.measure(
+                        profileBasalLabel,
+                        style = TextStyle(fontSize = 11.sp, color = basalColor)
+                    )
+                    val padding = AapsSpacing.small.toPx()
+                    val labelWidth = label.size.width + 2 * padding
+                    val labelHeight = label.size.height + 2 * padding
+                    val labelLeft = (size.width - labelWidth).coerceAtLeast(0f)
+                    val labelTop = (y - labelHeight / 2).coerceIn(0f, (basalStripPx - labelHeight).coerceAtLeast(0f))
+                    drawLine(
+                        color = basalColor,
+                        start = Offset(leftGutter, y),
+                        end = Offset(labelLeft, y),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
+                    )
+                    drawRoundRect(
+                        color = basalLabelBackground,
+                        topLeft = Offset(labelLeft, labelTop),
+                        size = Size(labelWidth, labelHeight),
+                        cornerRadius = CornerRadius(AapsSpacing.medium.toPx()),
+                    )
+                    drawText(label, topLeft = Offset(labelLeft + padding, labelTop + padding))
+                }
+
+                // Predictions (forecast) as dashed lines per type.
+                val predictionDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                visiblePredictions.groupBy(BgDataPoint::type).forEach { (type, values) ->
+                    val color = predictionColors[type] ?: return@forEach
+                    val points = values
+                        .filter { it.timestamp in viewportStartMillis..viewportEndMillis }
+                        .map { Offset(xFor(it.timestamp), yFor(it.value)) }
+                    if (points.size >= 2) {
+                        val line = Path().apply {
+                            moveTo(points.first().x, points.first().y)
+                            points.drop(1).forEach { lineTo(it.x, it.y) }
+                        }
+                        drawPath(line, color = color.copy(alpha = 0.7f), style = Stroke(width = 2.dp.toPx(), pathEffect = predictionDash))
+                    }
+                }
+
+                // Target line (temp target or profile target midpoint). Include the bounding points so
+                // the step line spans the full width at any scroll position instead of vanishing when
+                // both compressed endpoints fall outside the viewport.
+                val visibleTargets = targetPointsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis, includeBounds = true) { it.timestamp }
+                if (visibleTargets.size >= 2) {
+                    val path = Path()
+                    visibleTargets.forEachIndexed { index, point ->
+                        val x = xFor(point.timestamp)
+                        val y = yFor(point.value)
+                        if (index == 0) {
+                            path.moveTo(x, y)
+                        } else {
+                            path.lineTo(x, yFor(visibleTargets[index - 1].value))
+                            path.lineTo(x, y)
+                        }
+                    }
+                    // Clip to the glucose plot area so the bounding points that lie outside the viewport
+                    // do not paint over the Y-axis labels, the basal strip, or the time-axis labels.
+                    clipRect(left = leftGutter, top = glucoseTop, right = size.width, bottom = glucoseBottom) {
+                        drawPath(path, color = targetColor.copy(alpha = 0.5f), style = Stroke(width = 2.dp.toPx()))
+                    }
+                }
+
+                // Raw readings (when shown) are outlined dots, as in BgGraphCompose; the smoothed line is drawn on top.
+                rawSorted.forEach { reading ->
+                    drawCircle(
+                        color = rangeColor(reading.range),
+                        radius = 3.dp.toPx(),
+                        center = Offset(xFor(reading.timestamp), yFor(reading.value)),
+                        alpha = 0.2f,
+                    )
+                }
+
+                // Smoothed readings are a smooth line colored by BG range. The points just outside the
+                // viewport are kept so the line reaches the edges, and the line breaks over sensor gaps.
+                val lineReadings = readingsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis, includeBounds = true) { it.timestamp }
+                clipRect(left = leftGutter, top = glucoseTop, right = size.width, bottom = glucoseBottom) {
+                    splitAtGaps(lineReadings, SMOOTHED_LINE_MAX_GAP_MILLIS).forEach { run ->
+                        val points = run.map { Offset(xFor(it.timestamp), yFor(it.value)) }
+                        val tangents = monotoneTangents(points)
+                        for (i in 0 until points.size - 1) {
+                            val start = points[i]
+                            val end = points[i + 1]
+                            val third = (end.x - start.x) / 3f
+                            val segment = Path().apply {
+                                moveTo(start.x, start.y)
+                                cubicTo(
+                                    start.x + third, start.y + tangents[i] * third,
+                                    end.x - third, end.y - tangents[i + 1] * third,
+                                    end.x, end.y
+                                )
+                            }
+                            drawPath(
+                                segment,
+                                color = rangeColor(run[i].range),
+                                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                }
+
+                // Smoothed readings are also drawn as filled dots on the line, as in BgGraphCompose.
+                sorted.forEach { reading ->
+                    drawCircle(
+                        color = rangeColor(reading.range),
+                        radius = 3.dp.toPx(),
+                        center = Offset(xFor(reading.timestamp), yFor(reading.value)),
+                    )
+                }
+
+                // Bolus markers sit just above the BG curve at the time of the dose.
+                boluses.filter { it.timestamp in viewportStartMillis..viewportEndMillis }.forEach { bolus ->
+                    val x = xFor(bolus.timestamp)
+                    val nearbyValue = sorted.minByOrNull { abs(it.timestamp - bolus.timestamp) }?.value
+                    val curveY = nearbyValue?.let { yFor(it) } ?: (glucoseTop + BOLUS_MARKER_TOP_MARGIN.toPx())
+                    val apexY = (curveY - 14.dp.toPx()).coerceAtLeast(glucoseTop + BOLUS_MARKER_TOP_MARGIN.toPx())
+                    val markerPath = Path().apply {
+                        moveTo(x - 4.dp.toPx(), apexY - 8.dp.toPx())
+                        lineTo(x + 4.dp.toPx(), apexY - 8.dp.toPx())
+                        lineTo(x, apexY)
+                        close()
+                    }
+                    drawPath(markerPath, color = bolusColor)
+                    if (bolus.amount >= BOLUS_VALUE_THRESHOLD_UNITS) {
+                        val amountLabel = textMeasurer.measure(bolus.label, style = TextStyle(fontSize = 9.sp, color = bolusColor))
+                        drawText(
+                            amountLabel,
+                            topLeft = Offset(x - amountLabel.size.width / 2f, apexY - 8.dp.toPx() - amountLabel.size.height - 2.dp.toPx()),
+                        )
+                    }
+                }
+
+                // Carb markers: triangle below the nearest reading, sized by grams.
+                carbEntries.filter { it.timestamp in viewportStartMillis..viewportEndMillis }.forEach { carb ->
+                    val x = xFor(carb.timestamp)
+                    val grams = carb.amount
+                    val nearbyValue = sorted.minByOrNull { abs(it.timestamp - carb.timestamp) }?.value
+                    val centerY = nearbyValue?.let { yFor(it) }?.plus(20.dp.toPx()) ?: (glucoseBottom - 20.dp.toPx())
+                    val width = minOf(6.0 + grams * 0.25, 20.0).dp.toPx()
+                    val markerHeight = width * 0.9f
+                    val gramsLabel = textMeasurer.measure(carb.label, style = TextStyle(fontSize = 9.sp, color = carbColor))
+                    val topY = (centerY - markerHeight / 2f)
+                        .coerceAtMost(glucoseBottom - markerHeight - gramsLabel.size.height - 2.dp.toPx())
+                        .coerceAtLeast(glucoseTop)
+                    val markerPath = Path().apply {
+                        moveTo(x, topY)
+                        lineTo(x + width / 2f, topY + markerHeight)
+                        lineTo(x - width / 2f, topY + markerHeight)
+                        close()
+                    }
+                    drawPath(markerPath, color = carbColor)
+                    drawText(gramsLabel, topLeft = Offset(x - gramsLabel.size.width / 2f, topY + markerHeight + 1.dp.toPx()))
+                }
+
+                // COB curve in the IOB strip, on its own grams scale, drawn under IOB.
+                val cobLinePoints = cobPointsAsc.sliceByMillis(
+                    viewportStartMillis,
+                    viewportEndMillis,
+                    includeBounds = true
+                ) { it.timestamp }
+                val maxCobGrams = cobLinePoints.maxOfOrNull { it.value } ?: 0.0
+                if (cobLinePoints.size >= 2 && maxCobGrams > 0.0) {
+                    val cobScale = maxCobGrams.coerceAtLeast(10.0)
+                    fun cobOffset(point: GraphDataPoint): Offset {
+                        val fraction = (point.value / cobScale).coerceIn(0.0, 1.0)
+                        return Offset(xFor(point.timestamp), iobBottom - (fraction * (iobBottom - iobTop)).toFloat())
+                    }
+                    val cobOffsets = cobLinePoints.map(::cobOffset)
+                    drawPath(buildFillPath(cobOffsets, iobBottom), color = cobColor.copy(alpha = 0.2f))
+                    val (pastLine, futureLine) = splitPastFuture(cobOffsets, xFor(nowTimestamp))
+                    drawPath(pastLine, color = cobColor, style = Stroke(width = 1.5.dp.toPx()))
+                    drawPath(futureLine, color = cobColor, style = Stroke(width = 1.5.dp.toPx(), pathEffect = predictionDash))
+                }
+
+                // IOB curve.
+                val iobPoints = iobPointsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
+                if (iobPoints.size >= 2) {
+                    val maxIob = iobPoints.maxOf { it.value }.coerceAtLeast(0.5)
+                    fun iobYFor(units: Double): Float {
+                        val fraction = (units / maxIob).coerceIn(0.0, 1.0)
+                        return iobBottom - (fraction * (iobBottom - iobTop)).toFloat()
+                    }
+                    val iobOffsets = iobPoints.map { Offset(xFor(it.timestamp), iobYFor(it.value)) }
+                    drawPath(buildFillPath(iobOffsets, iobBottom), color = iobColor.copy(alpha = 0.35f))
+                    val (pastLine, futureLine) = splitPastFuture(iobOffsets, xFor(nowTimestamp))
+                    drawPath(pastLine, color = iobColor, style = Stroke(width = 1.5.dp.toPx()))
+                    drawPath(futureLine, color = iobColor, style = Stroke(width = 1.5.dp.toPx(), pathEffect = predictionDash))
+                }
+
+                clockChanges.forEach { timestamp ->
+                    val x = xFor(timestamp)
+                    drawLine(
+                        color = labelColor,
                         start = Offset(x, 0f),
                         end = Offset(x, iobBottom),
                         strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(AapsSpacing.small.toPx(), AapsSpacing.small.toPx()),
+                        ),
                     )
                 }
-                val label = textMeasurer.measure(dateUtil.timeString(tick), style = TextStyle(fontSize = 10.sp, color = labelColor))
-                drawText(label, topLeft = Offset(x - label.size.width / 2f, iobBottom + BOTTOM_LABEL_GAP.toPx()))
-                tick += tickIntervalMillis
-            }
 
-            // Current time line.
-            if (nowTimestamp in viewportStartMillis..viewportEndMillis) {
-                val x = xFor(nowTimestamp)
-                drawLine(
-                    color = labelColor.copy(alpha = 0.7f),
-                    start = Offset(x, 0f),
-                    end = Offset(x, iobBottom),
-                    strokeWidth = 1.5.dp.toPx(),
-                )
-            }
-
-            // Basal strip: 0 U/hr at the top, filled area grows downward.
-            val visibleBasal = basalSegments.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
-            fun basalYFor(rate: Double): Float =
-                ((rate / basalCeiling).coerceIn(0.0, 1.0) * basalStripPx).toFloat()
-
-            if (visibleBasal.size >= 2) {
-                val stripTop = 0f
-                val fillPath = Path()
-                val linePath = Path()
-                visibleBasal.forEachIndexed { index, point ->
-                    val x = xFor(point.timestamp)
-                    val y = basalYFor(point.value)
-                    if (index == 0) {
-                        fillPath.moveTo(x, stripTop)
-                        fillPath.lineTo(x, y)
-                        linePath.moveTo(x, y)
-                    } else {
-                        // Step: hold the previous rate until this transition.
-                        val prevY = basalYFor(visibleBasal[index - 1].value)
-                        fillPath.lineTo(x, prevY)
-                        linePath.lineTo(x, prevY)
-                        fillPath.lineTo(x, y)
-                        linePath.lineTo(x, y)
+                // Inspected point: a line through all bands and a highlighted dot on the reading.
+                selectedReading?.let { reading ->
+                    val selectionX = xFor(reading.timestamp)
+                    if (selectionX in leftGutter..size.width) {
+                        drawLine(
+                            color = labelColor.copy(alpha = 0.9f),
+                            start = Offset(selectionX, 0f),
+                            end = Offset(selectionX, iobBottom),
+                            strokeWidth = 2.dp.toPx(),
+                        )
+                        val dotCenter = Offset(selectionX, yFor(reading.value))
+                        drawCircle(rangeColor(reading.range), radius = 7.5.dp.toPx(), center = dotCenter)
+                        drawCircle(Color.White, radius = 3.dp.toPx(), center = dotCenter)
                     }
                 }
-                val lastX = xFor(visibleBasal.last().timestamp.coerceAtMost(viewportEndMillis))
-                fillPath.lineTo(lastX, stripTop)
-                fillPath.close()
-                drawPath(fillPath, color = basalColor.copy(alpha = 0.3f))
-                drawPath(linePath, color = basalColor, style = Stroke(width = 1.5.dp.toPx()))
-            }
 
-            if (activeProfileBasalRate != null && profileBasalLabel != null) {
-                val y = basalYFor(activeProfileBasalRate)
-                val label = textMeasurer.measure(
-                    profileBasalLabel,
-                    style = TextStyle(fontSize = 11.sp, color = basalColor)
-                )
-                val padding = AapsSpacing.small.toPx()
-                val labelWidth = label.size.width + 2 * padding
-                val labelHeight = label.size.height + 2 * padding
-                val labelLeft = (size.width - labelWidth).coerceAtLeast(0f)
-                val labelTop = (y - labelHeight / 2).coerceIn(0f, (basalStripPx - labelHeight).coerceAtLeast(0f))
-                drawLine(
-                    color = basalColor,
-                    start = Offset(leftGutter, y),
-                    end = Offset(labelLeft, y),
-                    strokeWidth = 1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
-                )
-                drawRoundRect(
-                    color = basalLabelBackground,
-                    topLeft = Offset(labelLeft, labelTop),
-                    size = Size(labelWidth, labelHeight),
-                    cornerRadius = CornerRadius(AapsSpacing.medium.toPx()),
-                )
-                drawText(label, topLeft = Offset(labelLeft + padding, labelTop + padding))
-            }
-
-            // Predictions (forecast) as dashed lines per type.
-            val predictionDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
-            visiblePredictions.groupBy(BgDataPoint::type).forEach { (type, values) ->
-                val color = predictionColors[type] ?: return@forEach
-                val points = values
-                    .filter { it.timestamp in viewportStartMillis..viewportEndMillis }
-                    .map { Offset(xFor(it.timestamp), yFor(it.value)) }
-                if (points.size >= 2) {
-                    val line = Path().apply {
-                        moveTo(points.first().x, points.first().y)
-                        points.drop(1).forEach { lineTo(it.x, it.y) }
-                    }
-                    drawPath(line, color = color.copy(alpha = 0.7f), style = Stroke(width = 2.dp.toPx(), pathEffect = predictionDash))
-                }
-            }
-
-            // Target line (temp target or profile target midpoint). Include the bounding points so
-            // the step line spans the full width at any scroll position instead of vanishing when
-            // both compressed endpoints fall outside the viewport.
-            val visibleTargets = targetPointsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis, includeBounds = true) { it.timestamp }
-            if (visibleTargets.size >= 2) {
-                val path = Path()
-                visibleTargets.forEachIndexed { index, point ->
-                    val x = xFor(point.timestamp)
-                    val y = yFor(point.value)
-                    if (index == 0) {
-                        path.moveTo(x, y)
-                    } else {
-                        path.lineTo(x, yFor(visibleTargets[index - 1].value))
-                        path.lineTo(x, y)
-                    }
-                }
-                // Clip to the glucose plot area so the bounding points that lie outside the viewport
-                // do not paint over the Y-axis labels, the basal strip, or the time-axis labels.
-                clipRect(left = leftGutter, top = glucoseTop, right = size.width, bottom = glucoseBottom) {
-                    drawPath(path, color = targetColor.copy(alpha = 0.5f), style = Stroke(width = 2.dp.toPx()))
-                }
-            }
-
-            // Raw readings (when shown) are outlined dots, as in BgGraphCompose; the smoothed line is drawn on top.
-            rawSorted.forEach { reading ->
-                drawCircle(
-                    color = rangeColor(reading.range),
-                    radius = 3.dp.toPx(),
-                    center = Offset(xFor(reading.timestamp), yFor(reading.value)),
-                    alpha = 0.2f,
-                )
-            }
-
-            // Smoothed readings are a smooth line colored by BG range. The points just outside the
-            // viewport are kept so the line reaches the edges, and the line breaks over sensor gaps.
-            val lineReadings = readingsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis, includeBounds = true) { it.timestamp }
-            clipRect(left = leftGutter, top = glucoseTop, right = size.width, bottom = glucoseBottom) {
-                splitAtGaps(lineReadings, SMOOTHED_LINE_MAX_GAP_MILLIS).forEach { run ->
-                    val points = run.map { Offset(xFor(it.timestamp), yFor(it.value)) }
-                    val tangents = monotoneTangents(points)
-                    for (i in 0 until points.size - 1) {
-                        val start = points[i]
-                        val end = points[i + 1]
-                        val third = (end.x - start.x) / 3f
-                        val segment = Path().apply {
-                            moveTo(start.x, start.y)
-                            cubicTo(
-                                start.x + third, start.y + tangents[i] * third,
-                                end.x - third, end.y - tangents[i + 1] * third,
-                                end.x, end.y
-                            )
-                        }
-                        drawPath(
-                            segment,
-                            color = rangeColor(run[i].range),
-                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                // Selected bolus: a vertical marker line so the tapped dose is easy to spot.
+                selectedBolus?.let { bolus ->
+                    val selectionX = xFor(bolus.timestamp)
+                    if (selectionX in leftGutter..size.width) {
+                        drawLine(
+                            color = bolusColor.copy(alpha = 0.9f),
+                            start = Offset(selectionX, 0f),
+                            end = Offset(selectionX, iobBottom),
+                            strokeWidth = 2.dp.toPx(),
                         )
                     }
                 }
             }
 
-            // Smoothed readings are also drawn as filled dots on the line, as in BgGraphCompose.
-            sorted.forEach { reading ->
-                drawCircle(
-                    color = rangeColor(reading.range),
-                    radius = 3.dp.toPx(),
-                    center = Offset(xFor(reading.timestamp), yFor(reading.value)),
-                )
-            }
-
-            // Bolus markers sit just above the BG curve at the time of the dose.
-            boluses.filter { it.timestamp in viewportStartMillis..viewportEndMillis }.forEach { bolus ->
-                val x = xFor(bolus.timestamp)
-                val nearbyValue = sorted.minByOrNull { abs(it.timestamp - bolus.timestamp) }?.value
-                val curveY = nearbyValue?.let { yFor(it) } ?: (glucoseTop + BOLUS_MARKER_TOP_MARGIN.toPx())
-                val apexY = (curveY - 14.dp.toPx()).coerceAtLeast(glucoseTop + BOLUS_MARKER_TOP_MARGIN.toPx())
-                val markerPath = Path().apply {
-                    moveTo(x - 4.dp.toPx(), apexY - 8.dp.toPx())
-                    lineTo(x + 4.dp.toPx(), apexY - 8.dp.toPx())
-                    lineTo(x, apexY)
-                    close()
-                }
-                drawPath(markerPath, color = bolusColor)
-                if (bolus.amount >= BOLUS_VALUE_THRESHOLD_UNITS) {
-                    val amountLabel = textMeasurer.measure(bolus.label, style = TextStyle(fontSize = 9.sp, color = bolusColor))
-                    drawText(
-                        amountLabel,
-                        topLeft = Offset(x - amountLabel.size.width / 2f, apexY - 8.dp.toPx() - amountLabel.size.height - 2.dp.toPx()),
-                    )
-                }
-            }
-
-            // Carb markers: triangle below the nearest reading, sized by grams.
-            carbEntries.filter { it.timestamp in viewportStartMillis..viewportEndMillis }.forEach { carb ->
-                val x = xFor(carb.timestamp)
-                val grams = carb.amount
-                val nearbyValue = sorted.minByOrNull { abs(it.timestamp - carb.timestamp) }?.value
-                val centerY = nearbyValue?.let { yFor(it) }?.plus(20.dp.toPx()) ?: (glucoseBottom - 20.dp.toPx())
-                val width = minOf(6.0 + grams * 0.25, 20.0).dp.toPx()
-                val markerHeight = width * 0.9f
-                val gramsLabel = textMeasurer.measure(carb.label, style = TextStyle(fontSize = 9.sp, color = carbColor))
-                val topY = (centerY - markerHeight / 2f)
-                    .coerceAtMost(glucoseBottom - markerHeight - gramsLabel.size.height - 2.dp.toPx())
-                    .coerceAtLeast(glucoseTop)
-                val markerPath = Path().apply {
-                    moveTo(x, topY)
-                    lineTo(x + width / 2f, topY + markerHeight)
-                    lineTo(x - width / 2f, topY + markerHeight)
-                    close()
-                }
-                drawPath(markerPath, color = carbColor)
-                drawText(gramsLabel, topLeft = Offset(x - gramsLabel.size.width / 2f, topY + markerHeight + 1.dp.toPx()))
-            }
-
-            // COB curve in the IOB strip, on its own grams scale, drawn under IOB.
-            val cobLinePoints = cobPointsAsc.sliceByMillis(
-                viewportStartMillis,
-                viewportEndMillis,
-                includeBounds = true
-            ) { it.timestamp }
-            val maxCobGrams = cobLinePoints.maxOfOrNull { it.value } ?: 0.0
-            if (cobLinePoints.size >= 2 && maxCobGrams > 0.0) {
-                val cobScale = maxCobGrams.coerceAtLeast(10.0)
-                fun cobOffset(point: GraphDataPoint): Offset {
-                    val fraction = (point.value / cobScale).coerceIn(0.0, 1.0)
-                    return Offset(xFor(point.timestamp), iobBottom - (fraction * (iobBottom - iobTop)).toFloat())
-                }
-                val cobOffsets = cobLinePoints.map(::cobOffset)
-                drawPath(buildFillPath(cobOffsets, iobBottom), color = cobColor.copy(alpha = 0.2f))
-                val (pastLine, futureLine) = splitPastFuture(cobOffsets, xFor(nowTimestamp))
-                drawPath(pastLine, color = cobColor, style = Stroke(width = 1.5.dp.toPx()))
-                drawPath(futureLine, color = cobColor, style = Stroke(width = 1.5.dp.toPx(), pathEffect = predictionDash))
-            }
-
-            // IOB curve.
-            val iobPoints = iobPointsAsc.sliceByMillis(viewportStartMillis, viewportEndMillis) { it.timestamp }
-            if (iobPoints.size >= 2) {
-                val maxIob = iobPoints.maxOf { it.value }.coerceAtLeast(0.5)
-                fun iobYFor(units: Double): Float {
-                    val fraction = (units / maxIob).coerceIn(0.0, 1.0)
-                    return iobBottom - (fraction * (iobBottom - iobTop)).toFloat()
-                }
-                val iobOffsets = iobPoints.map { Offset(xFor(it.timestamp), iobYFor(it.value)) }
-                drawPath(buildFillPath(iobOffsets, iobBottom), color = iobColor.copy(alpha = 0.35f))
-                val (pastLine, futureLine) = splitPastFuture(iobOffsets, xFor(nowTimestamp))
-                drawPath(pastLine, color = iobColor, style = Stroke(width = 1.5.dp.toPx()))
-                drawPath(futureLine, color = iobColor, style = Stroke(width = 1.5.dp.toPx(), pathEffect = predictionDash))
-            }
-
-            clockChanges.forEach { timestamp ->
-                val x = xFor(timestamp)
-                drawLine(
-                    color = labelColor,
-                    start = Offset(x, 0f),
-                    end = Offset(x, iobBottom),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(AapsSpacing.small.toPx(), AapsSpacing.small.toPx()),
-                    ),
-                )
-            }
-
-            // Inspected point: a line through all bands and a highlighted dot on the reading.
             selectedReading?.let { reading ->
-                val selectionX = xFor(reading.timestamp)
-                if (selectionX in leftGutter..size.width) {
-                    drawLine(
-                        color = labelColor.copy(alpha = 0.9f),
-                        start = Offset(selectionX, 0f),
-                        end = Offset(selectionX, iobBottom),
-                        strokeWidth = 2.dp.toPx(),
-                    )
-                    val dotCenter = Offset(selectionX, yFor(reading.value))
-                    drawCircle(rangeColor(reading.range), radius = 7.5.dp.toPx(), center = dotCenter)
-                    drawCircle(Color.White, radius = 3.dp.toPx(), center = dotCenter)
-                }
+                ChartSelectionPill(
+                    time = dateUtil.timeString(reading.timestamp),
+                    glucose = numberFormat.format(reading.value),
+                    glucoseColor = rangeColor(reading.range),
+                    iob = selectedIob?.let { numberFormat.format(it) + " U" } ?: "–",
+                    cob = selectedCob?.let { "${it.roundToInt()} g" } ?: "–",
+                    heartRate = heartRateBlocks?.let { selectedHeartRate?.let { heartRateBlockText(it) } ?: "–" },
+                    heartRateColor = heartRateColor,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp),
+                )
             }
 
-            // Selected bolus: a vertical marker line so the tapped dose is easy to spot.
             selectedBolus?.let { bolus ->
-                val selectionX = xFor(bolus.timestamp)
-                if (selectionX in leftGutter..size.width) {
-                    drawLine(
-                        color = bolusColor.copy(alpha = 0.9f),
-                        start = Offset(selectionX, 0f),
-                        end = Offset(selectionX, iobBottom),
-                        strokeWidth = 2.dp.toPx(),
-                    )
-                }
+                ChartBolusPill(
+                    time = dateUtil.timeString(bolus.timestamp),
+                    bolus = bolus.label,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp),
+                )
+            }
+
+            // Info button overlaid at the bottom-end of the graph.
+            IconButton(
+                onClick = { showPredictionInfo = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = AapsSpacing.extraLarge),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = stringResource(R.string.trio_graph_prediction_info),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
 
-        selectedReading?.let { reading ->
-            ChartSelectionPill(
-                time = dateUtil.timeString(reading.timestamp),
-                glucose = numberFormat.format(reading.value),
-                glucoseColor = rangeColor(reading.range),
-                iob = selectedIob?.let { numberFormat.format(it) + " U" } ?: "–",
-                cob = selectedCob?.let { "${it.roundToInt()} g" } ?: "–",
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 2.dp),
-            )
-        }
-
-        selectedBolus?.let { bolus ->
-            ChartBolusPill(
-                time = dateUtil.timeString(bolus.timestamp),
-                bolus = bolus.label,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 2.dp),
-            )
-        }
-
-        // Info button overlaid at the bottom-end of the graph.
-        IconButton(
-            onClick = { showPredictionInfo = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = AapsSpacing.extraLarge),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Info,
-                contentDescription = stringResource(R.string.trio_graph_prediction_info),
-                tint = MaterialTheme.colorScheme.onSurface,
+        heartRateBlocks?.let { blocks ->
+            HeartRateChart(
+                blocks = blocks,
+                viewportStartMillis = viewportEndMillis - viewportDurationMillis,
+                viewportEndMillis = viewportEndMillis,
+                nowTimestamp = nowTimestamp,
+                clockChanges = clockChanges,
+                selectedMillis = selectedReading?.timestamp ?: selectedBolus?.timestamp,
+                selectedColor = if (selectedReading == null && selectedBolus != null) bolusColor.copy(alpha = 0.9f) else labelColor.copy(alpha = 0.9f),
+                heartRateColor = heartRateColor,
+                height = HEART_RATE_BAND_HEIGHT,
+                dateUtil = dateUtil,
             )
         }
     }
@@ -1074,6 +1161,7 @@ private fun GlucoseChartPreview() {
                 iobData = IobGraphData(emptyList(), emptyList()),
                 cobData = CobGraphData(emptyList(), emptyList()),
                 targetLine = TargetLineData(emptyList()),
+                resetEvents = emptyFlow(),
                 height = 500.dp,
                 modifier = Modifier.fillMaxWidth(),
                 dateUtil = dateUtil
@@ -1193,25 +1281,6 @@ private fun chooseYGridStep(span: Double): Double = when {
     span <= 20.0  -> 2.0
     span <= 120.0 -> 20.0
     else          -> 50.0
-}
-
-// Candidate spacings for the vertical time grid, smallest first.
-private val TIME_GRID_INTERVALS_MILLIS = longArrayOf(
-    5 * 60_000L,
-    15 * 60_000L,
-    30 * 60_000L,
-    HOUR_MILLIS,
-    2 * HOUR_MILLIS,
-    4 * HOUR_MILLIS,
-    8 * HOUR_MILLIS,
-    12 * HOUR_MILLIS,
-    24 * HOUR_MILLIS,
-)
-
-// Pick the smallest interval that keeps grid lines at least ~120px apart for the current zoom.
-private fun chooseTimeGridInterval(durationMillis: Long, widthPx: Float): Long {
-    val minimumInterval = (durationMillis * (120f / widthPx.coerceAtLeast(1f))).toLong()
-    return TIME_GRID_INTERVALS_MILLIS.firstOrNull { it >= minimumInterval } ?: TIME_GRID_INTERVALS_MILLIS.last()
 }
 
 /** What a tap on the chart has selected: a glucose reading or a bolus dose. */

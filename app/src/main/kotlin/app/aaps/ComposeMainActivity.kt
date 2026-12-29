@@ -51,8 +51,7 @@ import androidx.navigation.compose.DefaultNavTransitions
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import app.aaps.core.data.ue.Sources
+import app.aaps.appshell.navigation.managementScreenMode
 import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.appshell.AapsAppRoot
 import app.aaps.appshell.navigation.AppRoute
@@ -90,7 +89,6 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.events.EventRefreshOverview
-import app.aaps.core.interfaces.source.DexcomBoyda
 import app.aaps.core.interfaces.sync.NsClient
 import app.aaps.core.interfaces.ui.IconsProvider
 import app.aaps.core.interfaces.ui.SnackbarHostPresence
@@ -797,6 +795,11 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                 isTrio = config.TRIO,
                 onManageClick = manageSheetState.show,
                 onNavigateToTrioTab = { tab -> navigateToTrioTab(tab, navController) },
+                searchViewModel = searchViewModel,
+                onSearchResultClick = { entry ->
+                    searchViewModel.recordCurrentQuery()
+                    handleSearchResultClick(entry, navController)
+                },
                 aboutDialog = { onDismiss ->
                     AboutBottomSheet(
                         data = mainViewModel.buildAboutDialogData(getString(R.string.app_name)),
@@ -876,6 +879,22 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                         onConfirm = mainViewModel::executeConfirmableAction,
                         onDismiss = mainViewModel::dismissActionConfirmation
                     )
+                }
+                // The search in the settings tab can open About and Maintenance too.
+                if (mainState.showAboutDialog) {
+                    AboutBottomSheet(
+                        data = mainViewModel.buildAboutDialogData(getString(R.string.app_name)),
+                        onDismiss = { mainViewModel.setShowAboutDialog(false) },
+                        onOpenBatteryHelp = if (mainViewModel.showBatteryHelp) {
+                            { mainViewModel.openBatteryHelp() }
+                        } else null
+                    )
+                }
+                LaunchedEffect(mainState.showMaintenanceSheet) {
+                    if (mainState.showMaintenanceSheet) {
+                        mainViewModel.setShowMaintenanceSheet(false)
+                        navController.navigate(AppRoute.Maintenance.route)
+                    }
                 }
             }
         }
@@ -1051,18 +1070,24 @@ class ComposeMainActivity : MetroAppCompatActivity() {
 
     private fun navigateToTrioTab(tab: TrioNavTab, navController: NavController) {
         if (!config.TRIO) return
-        val route = when (tab) {
-            TrioNavTab.Overview   -> AppRoute.Main.route
-            TrioNavTab.Adjustments -> AppRoute.TrioTreatments.route
-            TrioNavTab.Treatments -> AppRoute.TrioTreatmentList.route
-            TrioNavTab.Settings   -> AppRoute.TrioSettings.route
-        }
-        navController.navigate(route) {
-            launchSingleTop = true
-            restoreState = true
-            popUpTo(AppRoute.Main.route) {
-                saveState = true
+        val navigate: (String) -> Unit = { route ->
+            navController.navigate(route) {
+                launchSingleTop = true
+                // A saved screen that can edit must not come back after a lower level was granted.
+                restoreState = tab != TrioNavTab.Adjustments
+                popUpTo(AppRoute.Main.route) {
+                    saveState = true
+                }
             }
+        }
+        when (tab) {
+            TrioNavTab.Overview    -> navigate(AppRoute.Main.route)
+            TrioNavTab.Adjustments -> protectionCheck.requestAuthorization(ElementType.TEMP_TARGET_MANAGEMENT.protection) { result ->
+                result.grantedLevel?.let { granted -> navigate(AppRoute.TrioTreatments.createRoute(managementScreenMode(granted))) }
+            }
+
+            TrioNavTab.Treatments  -> navigate(AppRoute.TrioTreatmentList.route)
+            TrioNavTab.Settings    -> navigator(navController).guarded(ElementType.SETTINGS.protection) { navigate(AppRoute.TrioSettings.route) }
         }
     }
 

@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,7 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
 import app.aaps.core.interfaces.configuration.ConfigBuilder
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.resources.TextResolver
@@ -35,12 +41,15 @@ import app.aaps.ui.compose.tempTarget.TempTargetManagementViewModel
 import app.aaps.ui.compose.treatments.TreatmentsScreen
 import app.aaps.ui.compose.treatments.viewmodels.TreatmentsViewModel
 import app.aaps.ui.search.BuiltInSearchables
+import app.aaps.ui.search.SearchIndexEntry
+import app.aaps.ui.search.SearchViewModel
 
 internal fun NavGraphBuilder.trioNavGraph(
     navController: NavHostController,
     treatmentsViewModel: TreatmentsViewModel,
     tempTargetManagementViewModel: TempTargetManagementViewModel,
     statsViewModel: StatsViewModel,
+    searchViewModel: SearchViewModel?,
     activePlugin: ActivePlugin,
     rh: TextResolver,
     builtInSearchables: BuiltInSearchables,
@@ -56,7 +65,8 @@ internal fun NavGraphBuilder.trioNavGraph(
     ) -> Unit,
     aboutDialog: (@Composable (() -> Unit) -> Unit)?,
     onManageClick: (() -> Unit)?,
-    onMaintenanceClick: (() -> Unit)?
+    onMaintenanceClick: (() -> Unit)?,
+    onSearchResultClick: (SearchIndexEntry) -> Unit
 ) {
     composable(AppRoute.TrioTreatmentList.route) {
         trioTabScaffold(
@@ -73,7 +83,11 @@ internal fun NavGraphBuilder.trioNavGraph(
         }
     }
 
-    composable(AppRoute.TrioTreatments.route) {
+    composable(
+        AppRoute.TrioTreatments.route,
+        arguments = listOf(navArgument("mode") { type = NavType.StringType; defaultValue = ScreenMode.PLAY.name })
+    ) { backStackEntry ->
+        val mode = ScreenMode.fromRoute(backStackEntry.stringArg("mode"))
         trioTabScaffold(
             TrioNavTab.Adjustments,
             stringResource(UiStrings.trio_tab_adjustments),
@@ -82,7 +96,7 @@ internal fun NavGraphBuilder.trioNavGraph(
         ) { paddingValues ->
             TempTargetManagementScreen(
                 viewModel = tempTargetManagementViewModel,
-                initialMode = ScreenMode.EDIT,
+                initialMode = mode,
                 onNavigateBack = { onNavigateToTrioTab(TrioNavTab.Overview) },
                 onRequestEditMode = {
                     requestEditModeAuthorization { tempTargetManagementViewModel.setScreenMode(ScreenMode.EDIT) }
@@ -127,6 +141,14 @@ internal fun NavGraphBuilder.trioNavGraph(
                         showAboutDialog = true
                     }
                 )
+                searchViewModel?.let { search ->
+                    IconButton(onClick = { search.onSearchModeActivated() }) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = stringResource(CoreUiStrings.search)
+                        )
+                    }
+                }
             }
         ) { paddingValues ->
             AllPreferencesScreen(
@@ -140,7 +162,9 @@ internal fun NavGraphBuilder.trioNavGraph(
                 showSimpleModeHiddenPreferences = true,
                 onConfigurationClick = { navController.navigate(AppRoute.Configuration.route) },
                 onManageClick = onManageClick,
-                onMaintenanceClick = onMaintenanceClick
+                onMaintenanceClick = onMaintenanceClick,
+                searchViewModel = searchViewModel,
+                onSearchResultClick = onSearchResultClick
             )
         }
         if (showAboutDialog) {

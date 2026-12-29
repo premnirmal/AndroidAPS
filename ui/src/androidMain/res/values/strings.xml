@@ -20,6 +20,7 @@
     <string name="trio_time_in_range_today">Time in Range today</string>
     <string name="trio_graph_prediction_info">Prediction lines</string>
     <string name="trio_graph_clock_change">Clock change</string>
+    <string name="trio_heart_rate_with_range" comment="Heart rate in beats per minute over 5 minutes. %1$s=average, %2$s=lowest reading, %3$s=highest reading. Example: 64 (58–86)">%1$s (%2$s–%3$s)</string>
     <string name="trio_graph_prediction_iob_title">IOB prediction</string>
     <string name="trio_graph_prediction_iob_description">Expected glucose based on insulin on board.</string>
     <string name="trio_graph_prediction_cob_title">COB prediction</string>
@@ -40,9 +41,6 @@
     <string name="trio_pump_time_hours" comment="%1$d=whole hours left. Example: 6h">%1$dh</string>
     <string name="trio_pump_time_hours_minutes" comment="%1$d=whole hours left, %2$d=remaining whole minutes. Example: 2h 35m">%1$dh %2$dm</string>
     <string name="trio_pump_time_minutes" comment="%1$d=minutes left, rounded up. Example: 55m">%1$dm</string>
-    <string name="trio_sensor_age" comment="%1$d=whole days, %2$d=remaining whole hours. Example: 3d 5h">%1$dd %2$dh</string>
-    <string name="trio_sensor_age_unavailable">Unavailable</string>
-    <string name="trio_no_glucose_source">No CGM</string>
     <string name="trio_loop_less_than_one_minute">&lt; 1 m</string>
     <string name="trio_loop_minutes" comment="%1$d=number of minutes since the last loop. Example: 4 m">%1$d m</string>
     <string name="trio_loop_reasoning">Algorithm reasoning</string>

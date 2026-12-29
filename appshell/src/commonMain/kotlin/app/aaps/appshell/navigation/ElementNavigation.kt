@@ -103,8 +103,7 @@ class ElementNavigator(
         }
         protectionCheck.requestAuthorization(minLevel) { result ->
             result.grantedLevel?.let { granted ->
-                val mode = if (granted.level >= ProtectionCheck.Protection.PREFERENCES.level) ScreenMode.EDIT else ScreenMode.PLAY
-                go(mode)
+                go(managementScreenMode(granted))
             }
         }
     }
@@ -258,6 +257,10 @@ fun ElementNavigator.handleQuickLaunchAction(action: QuickLaunchAction) {
         }
     }
 }
+
+/** The mode of a management screen: "preferences" and higher levels can edit, lower levels can only start a preset. */
+fun managementScreenMode(grantedLevel: ProtectionCheck.Protection): ScreenMode =
+    if (grantedLevel.level >= ProtectionCheck.Protection.PREFERENCES.level) ScreenMode.EDIT else ScreenMode.PLAY
 
 /**
  * Tapping a notification that offers to fix what it is complaining about.

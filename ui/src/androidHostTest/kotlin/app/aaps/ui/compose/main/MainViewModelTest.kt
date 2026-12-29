@@ -4,10 +4,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import app.aaps.core.data.model.ActiveSceneState
-import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.RM
-import app.aaps.core.data.model.TE
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneEndAction
@@ -26,8 +24,6 @@ import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
 import app.aaps.core.interfaces.clientcontrol.FailureReason
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.InitProgress
-import app.aaps.core.interfaces.constraints.Constraint
-import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -62,7 +58,6 @@ import app.aaps.core.interfaces.scenes.ActiveSceneSync
 import app.aaps.core.interfaces.scenes.SceneActions
 import app.aaps.core.interfaces.scenes.SceneChainResolver
 import app.aaps.core.interfaces.scenes.SceneStore
-import app.aaps.core.interfaces.source.BgSource
 import app.aaps.core.interfaces.sync.NsClient
 import app.aaps.core.interfaces.ui.UrlOpener
 import app.aaps.core.interfaces.utils.DateUtil
@@ -232,10 +227,6 @@ internal class MainViewModelTest {
         whenever(quickLaunchResolver.isValid(any())).thenReturn(true)
         // The view model listens to these bus events. A mock returns null for them, and merge() then fails.
         whenever(rxBus.toFlow(any<KClass<Event>>())).thenReturn(emptyFlow())
-        // The sensor info of the Trio overview listens to these. A mock returns null for them.
-        whenever(persistenceLayer.observeChanges(TE::class)).thenReturn(emptyFlow())
-        whenever(persistenceLayer.observeChanges(GV::class)).thenReturn(emptyFlow())
-        whenever(persistenceLayer.databaseClearedFlow).thenReturn(emptyFlow())
 
         sut = createViewModel()
     }
@@ -682,54 +673,6 @@ internal class MainViewModelTest {
         loopRunning.value = false
         main.scheduler.runCurrent()
         assertThat(viewModel.uiState.value.isLooping).isFalse()
-        viewModel.viewModelScope.cancel()
-    }
-
-    /**
-     * The sensor info sheet must have data as soon as the overview is shown. It used to read once
-     * and then only every 30 s, so the sheet stayed empty after start up.
-     */
-    @Test
-    fun `sensor info loads after start up and reloads on a new sensor change`() {
-        // The view model from setUp was built without these stubs. Stop it so it does not run below.
-        sut.viewModelScope.cancel()
-        // Shares the scheduler of the main test dispatcher set in setUp.
-        val main = StandardTestDispatcher()
-        val initProgress = MutableStateFlow(InitProgress())
-        val therapyEvents = MutableSharedFlow<List<TE>>(extraBufferCapacity = 1)
-        whenever(config.initProgressFlow).thenReturn(initProgress)
-        whenever(persistenceLayer.observeChanges(TE::class)).thenReturn(therapyEvents)
-        whenever(persistenceLayer.observeChanges(GV::class)).thenReturn(emptyFlow())
-        whenever(persistenceLayer.databaseClearedFlow).thenReturn(emptyFlow())
-        whenever(rxBus.toFlow(any<KClass<Event>>())).thenReturn(emptyFlow())
-        val bgSource: BgSource = mock()
-        whenever(bgSource.sensorBatteryLevel).thenReturn(80)
-        whenever(activePlugin.activeBgSource).thenReturn(bgSource)
-        val sensorEvent: TE = mock()
-        whenever(sensorEvent.timestamp).thenReturn(1_000L)
-        persistenceLayer.stub { onBlocking { getLastTherapyRecordUpToNow(TE.Type.SENSOR_CHANGE) }.thenReturn(null) }
-        persistenceLayer.stub { onBlocking { getBgReadingsDataFromTimeToTime(any(), any(), any()) }.thenReturn(emptyList()) }
-        persistenceLayer.stub { onBlocking { getApsResults(any(), any()) }.thenReturn(emptyList()) }
-
-        val viewModel = createViewModel()
-        main.scheduler.runCurrent()
-        // Not read before the app has finished start up.
-        assertThat(viewModel.sensorInfo.value).isEqualTo(SensorInfo())
-
-        initProgress.value = InitProgress(done = true)
-        main.scheduler.runCurrent()
-        assertThat(viewModel.sensorInfo.value).isEqualTo(SensorInfo(batteryLevel = 80))
-
-        persistenceLayer.stub { onBlocking { getLastTherapyRecordUpToNow(TE.Type.SENSOR_CHANGE) }.thenReturn(sensorEvent) }
-        therapyEvents.tryEmit(listOf(sensorEvent))
-        main.scheduler.runCurrent()
-        assertThat(viewModel.sensorInfo.value).isEqualTo(SensorInfo(startedAt = 1_000L, batteryLevel = 80))
-
-        // A refresh reads again, even when no change was sent.
-        whenever(bgSource.sensorBatteryLevel).thenReturn(50)
-        viewModel.refreshSensorInfo()
-        main.scheduler.runCurrent()
-        assertThat(viewModel.sensorInfo.value).isEqualTo(SensorInfo(startedAt = 1_000L, batteryLevel = 50))
         viewModel.viewModelScope.cancel()
     }
 

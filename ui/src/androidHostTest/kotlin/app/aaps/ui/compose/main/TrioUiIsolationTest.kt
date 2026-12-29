@@ -60,4 +60,22 @@ class TrioUiIsolationTest {
         assertThat(settingsRoute).doesNotContain("onAboutClick =")
         assertThat(settingsRoute).contains("aboutDialog?.invoke { showAboutDialog = false }")
     }
+
+    @Test
+    fun `the Settings and Adjustments tabs ask for the protection level`() {
+        val activity = File(root, "app/src/main/kotlin/app/aaps/ComposeMainActivity.kt").readText()
+        val tabs = activity.substringAfter("private fun navigateToTrioTab(").substringBefore("\n    }\n")
+        assertThat(tabs).contains("guarded(ElementType.SETTINGS.protection)")
+        assertThat(tabs).contains("requestAuthorization(ElementType.TEMP_TARGET_MANAGEMENT.protection)")
+        assertThat(tabs).contains("restoreState = tab != TrioNavTab.Adjustments")
+    }
+
+    @Test
+    fun `the Trio settings have a search button`() {
+        val graph = File(root, "appshell/src/commonMain/kotlin/app/aaps/appshell/navigation/TrioNavGraph.kt").readText()
+        val settings = graph.substringAfter("composable(AppRoute.TrioSettings.route)").substringBefore("@Composable")
+        assertThat(settings).contains("onSearchModeActivated()")
+        val activity = File(root, "app/src/main/kotlin/app/aaps/ComposeMainActivity.kt").readText()
+        assertThat(activity).contains("searchViewModel = searchViewModel,")
+    }
 }

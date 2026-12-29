@@ -184,9 +184,8 @@ class MainViewModel(
 ) : ViewModel() {
 
     private val trioOverviewData = TrioOverviewData(
-        activePlugin, config, persistenceLayer, rxBus, preferences, profileUtil, dateUtil, aapsLogger, viewModelScope
+        persistenceLayer, preferences, profileUtil, dateUtil, viewModelScope
     )
-    val sensorInfo: StateFlow<SensorInfo> get() = trioOverviewData.sensorInfo
 
     // Event-driven state (drawer, dialogs, simple-mode preference). Imperative .update{} calls
     // from user actions and preference observers land here.
@@ -472,13 +471,7 @@ class MainViewModel(
     private fun currentLoopStoppedReason(): String? =
         if (config.AAPSCLIENT) null else loop.lastRunStatus
 
-    /** Asks [sensorInfo] to read the sensor data again. */
-    fun refreshSensorInfo() {
-        trioOverviewData.refreshSensorInfo()
-    }
-
     fun refreshOverviewState() {
-        refreshSensorInfo()
         overviewRefreshJob?.cancel()
         overviewRefreshJob = viewModelScope.launch {
             config.initProgressFlow.first { it.done }
