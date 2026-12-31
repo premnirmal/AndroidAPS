@@ -111,7 +111,7 @@ class DataHandlerMobileWearBolusTest : TestBaseWithProfile() {
             constraintsChecker, activePlugin, commandQueue, fabricPrivacy, uiInteraction,
             persistenceLayer, importExportPrefs, decimalFormatter, pumpStatusProvider,
             ch, runningModeGuard, masterActionExecutor, batchExecutor, wizardExecutor,
-            automation = automation, scenes = mock(), sceneActions = mock(), activeSceneSync = mock(),
+            automation = automation, scenes = mock(), sceneActions = mock(), sceneCardSource = mock(), activeSceneSync = mock(),
             sceneChainResolver = mock(), sensitivityOverview = mock(), eatReminder = mock(), clientControlDispatcher = mock(),
             insulinNowProvider = mock(), overviewDataCache = mock(), smbSwitch = mock()
         )
@@ -397,6 +397,27 @@ class DataHandlerMobileWearBolusTest : TestBaseWithProfile() {
     @Test fun `running mode selected with a stale nonce is rejected before the relay`() = runTest {
         negotiateRunningModes(listOf(RM.Mode.CLOSED_LOOP))
         val sent = capturedConfirm { sut.handleRunningModeSelected(EventData.RunningModeSelected(timeStamp = 1L, index = 0, duration = null)) }
+        assertThat(sent.returnCommand).isInstanceOf(EventData.Error::class.java)
+        verifyBlocking(batchExecutor, never()) { prepare(any(), any(), any()) }
+    }
+    @Test fun `running mode selected with the mode that the list has at that position is relayed`() = runTest {
+        val list = negotiateRunningModes(listOf(RM.Mode.CLOSED_LOOP, RM.Mode.OPEN_LOOP))
+        val idx = list.states.indexOfFirst { it.state == AvailableRunningMode.RunningMode.LOOP_OPEN }
+        stubBatchPrepared(556L, lines = listOf(ConfirmationLine(ConfirmationRole.PRIMARY, "Running mode: Open Loop")))
+        val confirm = capturedConfirm {
+            sut.handleRunningModeSelected(EventData.RunningModeSelected(list.timeStamp, idx, null, AvailableRunningMode.RunningMode.LOOP_OPEN))
+        }
+        verifyBlocking(batchExecutor) { prepare(eq(listOf(BatchAction.RunningMode(RM.Mode.OPEN_LOOP, 0))), any(), any()) }
+        assertThat(confirm.returnCommand).isEqualTo(EventData.RunningModeConfirmed(556L))
+    }
+    @Test fun `running mode selected with another mode than the list has at that position is rejected before the relay`() = runTest {
+        // The newest time stamp with a position from an older list (#5888): the wearer picked LGS, and the position
+        // now holds Open Loop. The phone must not ask the wearer to confirm Open Loop.
+        val list = negotiateRunningModes(listOf(RM.Mode.CLOSED_LOOP, RM.Mode.OPEN_LOOP))
+        val idx = list.states.indexOfFirst { it.state == AvailableRunningMode.RunningMode.LOOP_OPEN }
+        val sent = capturedConfirm {
+            sut.handleRunningModeSelected(EventData.RunningModeSelected(list.timeStamp, idx, null, AvailableRunningMode.RunningMode.LOOP_LGS))
+        }
         assertThat(sent.returnCommand).isInstanceOf(EventData.Error::class.java)
         verifyBlocking(batchExecutor, never()) { prepare(any(), any(), any()) }
     }
