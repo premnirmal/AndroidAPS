@@ -523,30 +523,22 @@ private fun TrioOverviewContent(
                 )
             }
 
-            if (activeSceneState != null) {
-                TrioSceneCard(
-                    state = activeSceneState,
-                    expired = sceneExpired,
-                    now = now,
-                    formatDuration = formatDuration,
-                    onClick = { onNavigate(NavigationRequest.Element(ElementType.SCENE_MANAGEMENT)) },
-                    onEndClick = if (sceneExpired) onDismissScene else onEndScene,
-                    endEnabled = endSceneEnabled && commandsAllowed
-                )
-            } else if (profileCardTempTargetState.state == TempTargetChipState.Active) {
-                TrioAdjustmentCard(
-                    tempTarget = profileCardTempTargetState,
-                    sceneManaged = tempTargetSceneManaged,
-                    onClick = { onNavigate(NavigationRequest.Element(ElementType.TEMP_TARGET_MANAGEMENT)) }
-                )
-            }
-            TrioProfileCard(
+            TrioStatusCards(
+                activeSceneState = activeSceneState,
+                sceneExpired = sceneExpired,
+                now = now,
+                formatDuration = formatDuration,
+                onEndScene = onEndScene,
+                onDismissScene = onDismissScene,
+                endSceneEnabled = endSceneEnabled && commandsAllowed,
+                tempTarget = profileCardTempTargetState,
+                tempTargetSceneManaged = tempTargetSceneManaged,
                 profileName = profileName,
                 profilePercentage = profilePercentage,
                 profileTargetRangeText = profileTargetRangeText,
-                progress = profileProgress,
-                sceneManaged = profileSceneManaged,
-                onClick = { onNavigate(NavigationRequest.Element(ElementType.PROFILE_MANAGEMENT)) }
+                profileProgress = profileProgress,
+                profileSceneManaged = profileSceneManaged,
+                onNavigate = onNavigate
             )
 
             TimeInRangeTodayCard(
@@ -756,11 +748,71 @@ private fun TrioOverviewScreenPreview() {
     }
 }
 
+/**
+ * The cards for what changes the treatment now: the scene, the temp target and the profile.
+ *
+ * The temp target has its own card also while a scene is active. The scene can set a temp target, and
+ * the user can change or cancel that temp target without ending the scene.
+ */
+@Composable
+internal fun TrioStatusCards(
+    activeSceneState: ActiveSceneState?,
+    sceneExpired: Boolean,
+    now: Long,
+    formatDuration: (Long) -> String,
+    onEndScene: () -> Unit,
+    onDismissScene: () -> Unit,
+    endSceneEnabled: Boolean,
+    tempTarget: TempTargetUiState,
+    tempTargetSceneManaged: Boolean,
+    profileName: String,
+    profilePercentage: Int,
+    profileTargetRangeText: String,
+    profileProgress: Float,
+    profileSceneManaged: Boolean,
+    onNavigate: (NavigationRequest) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+    ) {
+        if (activeSceneState != null) {
+            TrioSceneCard(
+                state = activeSceneState,
+                expired = sceneExpired,
+                now = now,
+                formatDuration = formatDuration,
+                onClick = { onNavigate(NavigationRequest.Element(ElementType.SCENE_MANAGEMENT)) },
+                onEndClick = if (sceneExpired) onDismissScene else onEndScene,
+                endEnabled = endSceneEnabled
+            )
+        }
+        if (tempTarget.state == TempTargetChipState.Active) {
+            TrioAdjustmentCard(
+                tempTarget = tempTarget,
+                sceneManaged = tempTargetSceneManaged,
+                onClick = { onNavigate(NavigationRequest.Element(ElementType.TEMP_TARGET_MANAGEMENT)) }
+            )
+        }
+        TrioProfileCard(
+            profileName = profileName,
+            profilePercentage = profilePercentage,
+            profileTargetRangeText = profileTargetRangeText,
+            tempTarget = tempTarget,
+            progress = profileProgress,
+            sceneManaged = profileSceneManaged,
+            onClick = { onNavigate(NavigationRequest.Element(ElementType.PROFILE_MANAGEMENT)) }
+        )
+    }
+}
+
 @Composable
 private fun TrioProfileCard(
     profileName: String,
     profilePercentage: Int,
     profileTargetRangeText: String,
+    tempTarget: TempTargetUiState,
     progress: Float,
     sceneManaged: Boolean,
     onClick: () -> Unit,
@@ -774,11 +826,23 @@ private fun TrioProfileCard(
     val subtitle = if (profileName.isEmpty()) {
         stringResource(CoreUiR.string.no_profile_set)
     } else {
-        stringResource(
-            R.string.trio_profile_summary,
-            profilePercentage,
-            profileTargetRangeText
-        )
+        when (tempTarget.state) {
+            // The profile target is not in use now, and the temp target card shows the one that is.
+            TempTargetChipState.Active   -> stringResource(R.string.trio_profile_percentage, profilePercentage)
+
+            TempTargetChipState.Adjusted -> stringResource(
+                R.string.trio_profile_summary_adjusted,
+                profilePercentage,
+                profileTargetRangeText,
+                tempTarget.rangeText
+            )
+
+            TempTargetChipState.None     -> stringResource(
+                R.string.trio_profile_summary,
+                profilePercentage,
+                profileTargetRangeText
+            )
+        }
     }
     TrioStatusCard(
         title = profileName,
@@ -907,11 +971,14 @@ private fun TrioStatusCard(
                         style = MaterialTheme.typography.titleSmall,
                         color = contentColor
                     )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
+                    // A temp target without an end has no remaining time to show.
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
+                    }
                 }
                 if (sceneManaged) {
                     SceneBadge()

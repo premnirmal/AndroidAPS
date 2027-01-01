@@ -50,6 +50,8 @@
     <string name="trio_reservoir_units" comment="%1$d=whole units of insulin left in the pump. Example: 24 U">%1$d U</string>
     <string name="trio_active_adjustment" comment="%1$s=temporary target name, %2$s=target range. Example: Activity - 110 mg/dL">%1$s - %2$s</string>
     <string name="trio_profile_summary" comment="%1$d=profile percentage, %2$s=current profile target range. Example: Profile at 100% · 90–110 mg/dL">Profile at %1$d%% · %2$s</string>
+    <string name="trio_profile_percentage" comment="%1$d=profile percentage. Shown while a temporary target is active. Example: Profile at 80%">Profile at %1$d%%</string>
+    <string name="trio_profile_summary_adjusted" comment="%1$d=profile percentage, %2$s=profile target range, %3$s=target that the algorithm uses now. Example: Profile at 100% · 90–110 mg/dL (adjusted to 120 mg/dL)">Profile at %1$d%% · %2$s (adjusted to %3$s)</string>
     <string name="trio_stats_today">Today</string>
     <string name="trio_stats_glucose">Glucose</string>
     <string name="trio_stats_insulin">Insulin</string>
