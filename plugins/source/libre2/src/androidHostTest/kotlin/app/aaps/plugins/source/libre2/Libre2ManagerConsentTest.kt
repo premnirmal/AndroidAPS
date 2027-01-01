@@ -93,8 +93,7 @@ class Libre2ManagerConsentTest {
             reader = reader,
             linkFactory = linkFactory,
             algorithm = EmulatedLibre2Algorithm(emulator),
-            bluetooth = { true },
-            healthExport = mock()
+            bluetooth = { true }
         )
     }
 

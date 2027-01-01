@@ -74,8 +74,7 @@ class Libre2ManagerAlertTest {
         reader = reader,
         linkFactory = linkFactory,
         algorithm = EmulatedLibre2Algorithm(emulator),
-        bluetooth = { true },
-        healthExport = mock()
+        bluetooth = { true }
     )
 
     /** A paired sensor that ends in 30 minutes. */

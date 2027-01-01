@@ -20,7 +20,6 @@ import app.aaps.plugins.source.libre2.keys.Libre2IntKey
 import app.aaps.plugins.source.libre2.nfc.NfcScan
 import app.aaps.plugins.source.libre2.platform.AndroidLibre2Files
 import app.aaps.plugins.source.libre2.ports.Libre2Algorithm
-import app.aaps.plugins.source.libre2.ports.Libre2HealthExport
 import app.aaps.plugins.source.libre2.ports.Libre2Link
 import app.aaps.plugins.source.libre2.ports.Libre2LinkFactory
 import app.aaps.plugins.source.libre2.ports.Libre2SensorReader
@@ -43,7 +42,6 @@ import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
 import java.io.File
 import java.io.IOException
-import java.util.Collections
 
 /** What the real [Libre2Manager] stores: scans and frames of the emulated sensor, and a database that is a list. */
 class Libre2ManagerStoringTest {
@@ -119,11 +117,6 @@ class Libre2ManagerStoringTest {
 
     private val alerts = mock<Alerts>()
 
-    private val exported = Collections.synchronizedList(mutableListOf<Libre2Reading>())
-    private val healthExport: Libre2HealthExport = mock {
-        onBlocking { write(any()) } doAnswer { call -> exported += call.getArgument<List<Libre2Reading>>(0) }
-    }
-
     private val manager by lazy {
         Libre2Manager(
             dateUtil = mock<DateUtil> { on { now() } doAnswer { now } },
@@ -134,8 +127,7 @@ class Libre2ManagerStoringTest {
             reader = reader,
             linkFactory = linkFactory,
             algorithm = algorithm,
-            bluetooth = { bluetoothOn },
-            healthExport = healthExport
+            bluetooth = { bluetoothOn }
         ).also { it.setActive(true) }
     }
 
@@ -169,18 +161,6 @@ class Libre2ManagerStoringTest {
     fun stop() {
         manager.setActive(false)
         verify(alerts, timeout(5_000)).resolveAll(Libre2AlertKind.SOURCE)
-    }
-
-    /** Health Connect gets the values that the database got, and nothing else. */
-    @Test
-    fun onlyTheStoredValuesAreExported() {
-        scan()
-        repeat(3) { nextFrame() }
-
-        // The export is the last step, so it can be a little behind the stored values.
-        await { exported.size >= stored.size }
-        assertThat(stored).isNotEmpty()
-        assertThat(exported.map { it.timestamp }).containsExactlyElementsIn(stored.map { it.timestamp })
     }
 
     @Test

@@ -15,9 +15,7 @@ import app.aaps.core.interfaces.source.BgSourceGroup
 import app.aaps.core.interfaces.source.CgmAttention
 import app.aaps.core.interfaces.source.CgmDriver
 import app.aaps.core.interfaces.source.CgmSensorState
-import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
-import app.aaps.core.keys.interfaces.withChangeGuard
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.core.ui.compose.pump.BleReadyCheck
 import app.aaps.plugins.source.libre2.alerts.Libre2AlertRules
@@ -25,7 +23,6 @@ import app.aaps.plugins.source.libre2.compose.IcPluginLibre2
 import app.aaps.plugins.source.libre2.compose.Libre2ComposeContent
 import app.aaps.plugins.source.libre2.di.Libre2EmulatorHost
 import app.aaps.plugins.source.libre2.keys.Libre2IntKey
-import app.aaps.plugins.source.libre2.ports.Libre2HealthExport
 import app.aaps.plugins.source.libre2.ports.Libre2Phone
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -51,7 +48,6 @@ class Libre2SourcePlugin(
     bleCentral: BleCentral,
     emulatorHost: Libre2EmulatorHost,
     phone: Libre2Phone,
-    private val healthExport: Libre2HealthExport,
     private val manager: Libre2Manager
 ) : PluginBaseWithPreferences(
     PluginDescription()
@@ -97,10 +93,7 @@ class Libre2SourcePlugin(
         key = "bg_source_settings",
         title = pluginDescription.pluginName!!,
         items = listOf(
-            Libre2IntKey.ReadingInterval,
-            BooleanKey.BgSourceExportToHealthConnect.withChangeGuard { enabled ->
-                if (enabled) healthExport.requestPermission()?.let { rh.gs(it) } else null
-            }
+            Libre2IntKey.ReadingInterval
         ),
         icon = pluginDescription.icon
     )
