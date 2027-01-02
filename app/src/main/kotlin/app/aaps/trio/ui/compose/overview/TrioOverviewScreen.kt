@@ -361,7 +361,7 @@ private fun TrioOverviewContent(
         // The bar height is added inside the scroll instead of around it, so the last card can
         // still scroll clear of the bar. The chart size still uses the space above the bar.
         val bottomBarPadding = paddingValues.calculateBottomPadding()
-        val chartHeight = (maxHeight - bottomBarPadding) * 0.45f
+        val chartHeight = (maxHeight - bottomBarPadding) * 0.36f
         val bgGlowSize = (AapsSpacing.bgCircleSize.value * LocalAapsScale.current * 1.5).dp
 
         TrioBgGlow(
