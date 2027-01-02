@@ -2,6 +2,8 @@ package app.aaps.trio.ui.compose.overview
 
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -44,9 +46,17 @@ class TrioStatusCardsTest {
         reason = TT.Reason.ACTIVITY,
         recordId = 7L
     )
+    private val hasProgressBar = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
     private val navigation = mutableListOf<NavigationRequest>()
 
-    private fun show(activeScene: ActiveSceneState?, tempTarget: TempTargetUiState, sceneExpired: Boolean = false) {
+    private fun show(
+        activeScene: ActiveSceneState?,
+        tempTarget: TempTargetUiState,
+        sceneExpired: Boolean = false,
+        profileName: String = "Standard",
+        profileProgress: Float = 0f,
+        profileSceneManaged: Boolean = false
+    ) {
         compose.setContent {
             MaterialTheme {
                 TrioStatusCards(
@@ -59,11 +69,12 @@ class TrioStatusCardsTest {
                     endSceneEnabled = true,
                     tempTarget = tempTarget,
                     tempTargetSceneManaged = false,
-                    profileName = "Standard",
+                    profileName = profileName,
+                    profileNameOnly = "Standard",
                     profilePercentage = 80,
                     profileTargetRangeText = "90-110 mg/dL",
-                    profileProgress = 0f,
-                    profileSceneManaged = false,
+                    profileProgress = profileProgress,
+                    profileSceneManaged = profileSceneManaged,
                     onNavigate = { navigation += it }
                 )
             }
@@ -115,6 +126,27 @@ class TrioStatusCardsTest {
         show(null, TempTargetUiState(rangeText = "120 mg/dL", state = TempTargetChipState.Adjusted))
 
         compose.onNodeWithText("Profile at 80% · 90-110 mg/dL (adjusted to 120 mg/dL)").assertIsDisplayed()
+    }
+
+    @Test
+    fun profileSetByScene_hidesRemainingTimeAndProgress() {
+        show(
+            scene, TempTargetUiState(), sceneExpired = true,
+            profileName = "Standard (30 min)", profileProgress = 0.3f, profileSceneManaged = true
+        )
+
+        compose.onNodeWithText("Standard").assertIsDisplayed()
+        compose.onNodeWithText("Standard (30 min)").assertDoesNotExist()
+        // The ended scene and the missing temp target have no bar, so a bar could only be the profile one.
+        compose.onNode(hasProgressBar).assertDoesNotExist()
+    }
+
+    @Test
+    fun timedProfileWithoutScene_showsRemainingTimeAndProgress() {
+        show(null, TempTargetUiState(), profileName = "Standard (30 min)", profileProgress = 0.3f)
+
+        compose.onNodeWithText("Standard (30 min)").assertIsDisplayed()
+        compose.onNode(hasProgressBar).assertExists()
     }
 
     @Test

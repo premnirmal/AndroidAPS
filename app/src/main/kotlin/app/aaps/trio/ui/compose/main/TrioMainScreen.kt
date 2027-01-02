@@ -131,6 +131,7 @@ fun TrioMainScreen(
                 trioUi.overview(
                     TrioOverviewModel(
                         profileName = uiState.profileName,
+                        profileNameOnly = uiState.profileNameOnly,
                         isProfileModified = uiState.isProfileModified,
                         profileProgress = uiState.profileProgress,
                         profileSceneManaged = activeSceneState?.scopedRecords?.psId

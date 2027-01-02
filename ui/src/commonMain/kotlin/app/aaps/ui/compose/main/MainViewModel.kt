@@ -374,6 +374,7 @@ class MainViewModel(
             showMaintenanceSheet = ev.showMaintenanceSheet,
             isProfileLoaded = chip.isProfileLoaded,
             profileName = chip.profileName,
+            profileNameOnly = chip.profileNameOnly,
             profilePsId = chip.profilePsId,
             isProfileModified = chip.isProfileModified,
             profileProgress = chip.profileProgress,
@@ -591,6 +592,7 @@ class MainViewModel(
         val liveState = ChipState(
             isProfileLoaded = profileData?.isLoaded ?: cachedOverviewStatus.profileName.isNotEmpty(),
             profileName = profileData?.let { chips.profileName } ?: cachedOverviewStatus.profileName,
+            profileNameOnly = profileData?.profileName ?: cachedOverviewStatus.profileName,
             profilePsId = profileData?.originalPsId ?: 0,
             isProfileModified = profileData?.isModified ?: cachedOverviewStatus.isProfileModified,
             profileProgress = chips.profileProgress,
@@ -1217,6 +1219,7 @@ private data class EventState(
 private data class ChipState(
     val isProfileLoaded: Boolean = false,
     val profileName: String = "",
+    val profileNameOnly: String = "",
     val profilePsId: Long = 0,
     val isProfileModified: Boolean = false,
     val profileProgress: Float = 0f,

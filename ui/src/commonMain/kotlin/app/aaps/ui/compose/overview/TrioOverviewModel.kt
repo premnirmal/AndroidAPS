@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class TrioOverviewModel(
     val profileName: String,
+    /** The profile name without the remaining time. */
+    val profileNameOnly: String,
     val isProfileModified: Boolean,
     val profileProgress: Float,
     val profileSceneManaged: Boolean,

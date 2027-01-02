@@ -195,6 +195,7 @@ fun TrioOverviewScreen(
 
     TrioOverviewContent(
         profileName = profileName,
+        profileNameOnly = profileNameOnly,
         isProfileModified = isProfileModified,
         profileProgress = profileProgress,
         profileSceneManaged = profileSceneManaged,
@@ -286,6 +287,7 @@ fun TrioOverviewScreen(
 @Composable
 private fun TrioOverviewContent(
     profileName: String,
+    profileNameOnly: String,
     isProfileModified: Boolean,
     profileProgress: Float,
     profileSceneManaged: Boolean,
@@ -534,6 +536,7 @@ private fun TrioOverviewContent(
                 tempTarget = profileCardTempTargetState,
                 tempTargetSceneManaged = tempTargetSceneManaged,
                 profileName = profileName,
+                profileNameOnly = profileNameOnly,
                 profilePercentage = profilePercentage,
                 profileTargetRangeText = profileTargetRangeText,
                 profileProgress = profileProgress,
@@ -644,6 +647,7 @@ private fun TrioOverviewScreenPreview() {
     ) {
         TrioOverviewContent(
             profileName = "Standard",
+            profileNameOnly = "Standard",
             isProfileModified = true,
             profileProgress = 0.65f,
             profileSceneManaged = false,
@@ -766,6 +770,7 @@ internal fun TrioStatusCards(
     tempTarget: TempTargetUiState,
     tempTargetSceneManaged: Boolean,
     profileName: String,
+    profileNameOnly: String,
     profilePercentage: Int,
     profileTargetRangeText: String,
     profileProgress: Float,
@@ -796,11 +801,12 @@ internal fun TrioStatusCards(
             )
         }
         TrioProfileCard(
-            profileName = profileName,
+            // The scene card already shows the time left when the active scene set the profile.
+            profileName = if (profileSceneManaged) profileNameOnly else profileName,
             profilePercentage = profilePercentage,
             profileTargetRangeText = profileTargetRangeText,
             tempTarget = tempTarget,
-            progress = profileProgress,
+            progress = if (profileSceneManaged) 0f else profileProgress,
             sceneManaged = profileSceneManaged,
             onClick = { onNavigate(NavigationRequest.Element(ElementType.PROFILE_MANAGEMENT)) }
         )
