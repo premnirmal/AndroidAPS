@@ -10,7 +10,6 @@ import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.emulator.EmulatedAlarm
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
-import app.aaps.core.interfaces.pump.emulator.PumpEmulators
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.compose.pump.BleReadyCheck
@@ -121,11 +120,8 @@ class O5PluginEmulatorTest : TestBaseWithProfile() {
         }
 
         // The pod is made here, with the test clock. The central of the app's emulator mode then finds it.
-        val pumpEmulators = PumpEmulators()
-        emulator = pumpEmulators.getOrCreate(PodEmulator.KEY_OMNIPOD_5) {
-            PodEmulator(aapsLogger, productId = PodEmulator.PRODUCT_ID_OMNIPOD_5, now = { podTime.get() })
-        }
-        val central = O5EmulatedPod.central(aapsLogger, config, pumpEmulators)
+        emulator = PodEmulator(aapsLogger, productId = PodEmulator.PRODUCT_ID_OMNIPOD_5, now = { podTime.get() })
+        val central = O5EmulatedPod.central(aapsLogger, config, emulator)
         pod = central.devices.single() as PodEmulatorPeripheral
         // The pod state of the app, with its stored text in memory
         var stored = ""
@@ -205,6 +201,22 @@ class O5PluginEmulatorTest : TestBaseWithProfile() {
 
         assertThat(plugin.executeCustomCommand(CommandDeactivatePod()).success).isTrue()
         assertThat(emulator.state.podStatus).isEqualTo(EmulatedPodState.STATUS_DEACTIVATED)
+    }
+
+    /** The same driver and the same emulator, with no app start between the two pods. */
+    @Test
+    fun `after a deactivation a new pod is activated without an app start`() {
+        activate()
+        val old = emulator.state.address
+        assertThat(plugin.executeCustomCommand(CommandDeactivatePod()).success).isTrue()
+        assertThat(emulator.state.podStatus).isEqualTo(EmulatedPodState.STATUS_DEACTIVATED)
+
+        activate()
+
+        assertThat(emulator.state.address).isNotEqualTo(old)
+        assertThat(podState.bluetoothAddress).isEqualTo(emulator.state.address)
+        assertThat(podState.activationProgress).isEqualTo(ActivationProgress.COMPLETED)
+        assertThat(emulator.state.running).isTrue()
     }
 
     /**
@@ -457,7 +469,8 @@ class O5PluginEmulatorTest : TestBaseWithProfile() {
 
     /**
      * The driver stops at the first answer with this status, that of the version command. The pod has no id yet then.
-     * UNVERIFIED: that a real Omnipod 5 pod reports this status, and that it takes a deactivation before it has its id.
+     * A real Omnipod 5 pod gave this status in that answer, see `PodEmulator.exceedActivationTime`. UNVERIFIED: that it takes a
+     * deactivation before it has its id.
      */
     @Test
     fun `the activation of a pod that waited too long stops at once, and the pod is deactivated`() = runBlocking<Unit> {
@@ -494,6 +507,46 @@ class O5PluginEmulatorTest : TestBaseWithProfile() {
         verify(sync, never()).syncTemporaryBasalWithPumpId(any(), any(), any(), any(), anyOrNull(), any(), any(), any())
     }
 
+    /**
+     * The pod had sessions that AAPS does not know, for example because the pod state of AAPS is an old one. The pod refuses
+     * the old session number and sends its own. The driver goes on from there, on the same link.
+     */
+    @Test
+    fun `an old session number is corrected by the pod and the next command works`() = runBlocking<Unit> {
+        activate()
+        plugin.disconnect("test")
+        val podNumber = podState.eapAkaSequenceNumber + SESSIONS_AAPS_DOES_NOT_KNOW
+        emulator.state.sessionNumber = podNumber
+
+        plugin.getPumpStatus("test")
+
+        assertThat(podState.eapAkaSequenceNumber).isEqualTo(podNumber + 1)
+        assertThat(emulator.state.sessionNumber).isEqualTo(podNumber + 1)
+        assertThat(plugin.setTempBasalAbsolute(1.0, 30, false, PumpSync.TemporaryBasalType.NORMAL).success).isTrue()
+        assertThat(pod.state().tempBasal?.absolute).isEqualTo(1.0)
+    }
+
+    /**
+     * The pod took the session request, but its answer is lost. The driver keeps a session number only when the session is
+     * there, so it asks again with the number that the pod took already.
+     */
+    @Test
+    fun `a lost session answer is corrected at the next connection`() = runBlocking<Unit> {
+        activate()
+        plugin.disconnect("test")
+        val before = podState.eapAkaSequenceNumber
+        assertThat(emulator.loseNextSessionAnswer()).isTrue()
+        plugin.getPumpStatus("test")
+        assertThat(emulator.state.sessionNumber).isEqualTo(before + 1)
+        assertThat(podState.eapAkaSequenceNumber).isEqualTo(before)
+
+        plugin.getPumpStatus("test")
+
+        // The pod refused before + 1, because it took that number already.
+        assertThat(podState.eapAkaSequenceNumber).isEqualTo(before + 2)
+        assertThat(emulator.state.sessionNumber).isEqualTo(before + 2)
+    }
+
     private suspend fun readUntilTheNextNumberIsTheLastProgrammingNumber() {
         repeat(SEQUENCE_NUMBERS) {
             val last = checkNotNull(podState.sequenceNumberOfLastProgrammingCommand).toInt() and 0x0f
@@ -506,6 +559,7 @@ class O5PluginEmulatorTest : TestBaseWithProfile() {
     private companion object {
 
         const val MINUTE_MS = 60_000L
+        const val SESSIONS_AAPS_DOES_NOT_KNOW = 5
         const val MINUTES_WITHOUT_CONTACT = 45L
         const val BOLUS_UNITS = 2.0
 

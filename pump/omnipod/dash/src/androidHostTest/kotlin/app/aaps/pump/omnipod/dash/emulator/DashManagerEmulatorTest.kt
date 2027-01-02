@@ -275,6 +275,27 @@ class DashManagerEmulatorTest : TestBase() {
         assertThat(podState.podStatus).isEqualTo(PodStatus.DEACTIVATED)
     }
 
+    /** The same driver and the same emulator, with no app start between the two pods. */
+    @Test
+    fun `after a deactivation a new pod is activated without an app start`() {
+        activate()
+        val old = emulator.state.address
+        manager.deactivatePod().runToEnd()
+        assertThat(emulator.state.podStatus).isEqualTo(EmulatedPodState.STATUS_DEACTIVATED)
+        // As the plugin does after the deactivation.
+        podState.reset()
+
+        manager.activatePodPart1(AlertTrigger.ReservoirVolumeTrigger(LOW_RESERVOIR_MICRO_LITERS)).runToEnd()
+        // A full pod, see setUp.
+        emulator.state.reservoirPulses = FULL_POD_PULSES
+        manager.activatePodPart2(BASAL_PROGRAM, EXPIRATION_REMINDER_HOURS, EXPIRATION_ALARM_HOURS).runToEnd()
+
+        assertThat(emulator.state.address).isNotEqualTo(old)
+        assertThat(podState.bluetoothAddress).isEqualTo(emulator.state.address)
+        assertThat(podState.activationProgress).isEqualTo(ActivationProgress.COMPLETED)
+        assertThat(emulator.state.running).isTrue()
+    }
+
     /**
      * From the answer of the pod to the record in AAPS: the pod stops with a fault while AAPS has no contact with it, and
      * the first status read comes 45 minutes later. The record of "no delivery" starts when the pod stopped.
@@ -456,6 +477,48 @@ class DashManagerEmulatorTest : TestBase() {
         }
     }
 
+    /**
+     * The pod had sessions that AAPS does not know, for example because the pod state of AAPS is an old one. The pod refuses
+     * the old session number and sends its own. The driver goes on from there, on the same link.
+     */
+    @Test
+    fun `an old session number is corrected by the pod and the next command works`() {
+        activate()
+        bleManager.disconnect(true)
+        val podNumber = podState.eapAkaSequenceNumber + SESSIONS_AAPS_DOES_NOT_KNOW
+        emulator.state.sessionNumber = podNumber
+
+        readStatus()
+
+        assertThat(podState.eapAkaSequenceNumber).isEqualTo(podNumber + 1)
+        assertThat(emulator.state.sessionNumber).isEqualTo(podNumber + 1)
+        manager.setTempBasal(1.0, 30, tempBasalBeeps = false).runToEnd()
+        assertThat(pod.state().tempBasal?.absolute).isEqualTo(1.0)
+    }
+
+    /**
+     * The pod took the session request, but its answer is lost, and then the app starts again. The driver raised its number
+     * in memory only and did not store it before the app start, so the stored number is one behind that of the pod.
+     */
+    @Test
+    fun `a lost session answer before an app start is corrected at the next connection`() {
+        activate()
+        bleManager.disconnect(true)
+        val before = podState.eapAkaSequenceNumber
+        assertThat(emulator.loseNextSessionAnswer()).isTrue()
+        assertThrows<Exception> { readStatus() }
+        assertThat(emulator.state.sessionNumber).isEqualTo(before + 1)
+        bleManager.disconnect(true)
+        startDriver()
+        assertThat(podState.eapAkaSequenceNumber).isEqualTo(before)
+
+        readStatus()
+
+        // The pod refused before + 1, because it took that number already.
+        assertThat(podState.eapAkaSequenceNumber).isEqualTo(before + 2)
+        assertThat(emulator.state.sessionNumber).isEqualTo(before + 2)
+    }
+
     /** An app start with a pod state whose last answer is [minutesAgo] minutes old. */
     private fun restartDriverWithLastAnswer(minutesAgo: Long) {
         bleManager.disconnect(true)
@@ -529,6 +592,7 @@ class DashManagerEmulatorTest : TestBase() {
     private companion object {
 
         const val MINUTE_MS = 60_000L
+        const val SESSIONS_AAPS_DOES_NOT_KNOW = 5
         const val MINUTES_WITHOUT_CONTACT = 45L
         const val HISTORY_ID = 7L
 

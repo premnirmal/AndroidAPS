@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlinx.serialization.json.Json
@@ -487,7 +488,7 @@ class MainApp : Application(), MetroMemberInjector, MetroViewModelFactoryOwner, 
             required = true
         )
         if (!mainCopied) {
-            store.edit(commit = true) { putBoolean(BackupDatabaseConstants.PENDING_DB_RESTORE_FLAG, false) }
+            runBlocking { store.editAndSave { putBoolean(BackupDatabaseConstants.PENDING_DB_RESTORE_FLAG, false) } }
             return
         }
 
@@ -505,7 +506,7 @@ class MainApp : Application(), MetroMemberInjector, MetroViewModelFactoryOwner, 
         )
 
         pendingDir.listFiles()?.forEach { it.delete() }
-        store.edit(commit = true) { putBoolean(BackupDatabaseConstants.PENDING_DB_RESTORE_FLAG, false) }
+        runBlocking { store.editAndSave { putBoolean(BackupDatabaseConstants.PENDING_DB_RESTORE_FLAG, false) } }
     }
 
     private val timeDateReceiver = TimeDateOrTZChangeReceiver()

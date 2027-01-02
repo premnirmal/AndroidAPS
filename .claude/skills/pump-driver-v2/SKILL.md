@@ -48,7 +48,8 @@ driver has moved, remove it from "Drivers still on version 1" at the end.
   pairing in a state that Gson saved, with joda fields in it. The move to kotlinx reads it
   (`EquilStateJsonTest`, with states from a phone log). Then the real phone must show the pump as paired
   after the update, and after one more app start, which reads the state that kotlinx saved.
-- No driver change is pushed before its real-pump test. The full gate runs before each push.
+- No driver change is pushed before its real-pump test. Run the checks of
+  `CLAUDE.md`, "Verify Before You Push", before each push.
 
 ## Order of work
 
@@ -95,7 +96,7 @@ capture of step 0 is fresh. (Carelevo moved its Bluetooth first, because `Alerts
   no action for the pump (A5 is not possible; write the exception). A state that the pump's status shows (Dana: bolus
   block, time difference, daily limit near) is a CONDITION. Never guess the pump's alarm state from the link.
 - Delete what the driver had of its own: notification ids, an alarm reporter, its sounds. A new preference key (the
-  times the alerts were raised) goes into the golden list `app/src/testFull/resources/prefs-schema.txt`.
+  times the alerts were raised) goes into the golden list, `prefs-schema.txt` in the folder of the driver's module.
 - The emulator raises the pump's alarms with the real bytes, so S9 runs. Before, the Dana RS emulator sent none and
   S9 was `@Ignore`d, which looked like a pass.
 - A pump that the user changes (a pod, a patch): no new alert while the change runs, the user is already at it. A
@@ -178,6 +179,12 @@ capture of step 0 is fresh. (Carelevo moved its Bluetooth first, because `Alerts
   (`svc bluetooth disable`), unpair, `am force-stop` the app and start it again. The pump must still be "not paired".
 - Store the `DeviceId` as the scan gave it, and compare it as it is. Never connect to a MAC address that the pump
   reports in its own protocol: iOS has no MAC addresses.
+- **A driver that keeps its device only in memory cannot connect on iOS in the background.** After an app start it has to
+  scan, and iOS gives results in the background only for a scan with a service that the device advertises. A filter with
+  only a manufacturer id or a name gives nothing there. So write down in step 0 which services the pump advertises, and
+  store the `DeviceId`. Medtrum did neither (`MedtrumConnection.storedBase`, 2027-01-01). When a connect to the stored id
+  fails, scan once and then take the stored id again: in the background the scan finds nothing. Do not store the address of
+  a pump with a random address on Android: Android forgets the kind of the address, and the connect gets no answer.
 - The wizard may talk to the pump directly, not through the queue (acceptance D2).
 - **The same pump paired again is not a new pump.** Call `pumpSync.connectNewPump()` only when the serial differs
   from the stored one. Otherwise AAPS ends the temp basal that the pump still runs (`40124b33af`, with
@@ -378,7 +385,7 @@ real pump:
    `PumpModelCatalogue` with `XxxPumpModel.entries` and an `ExternalOptionCatalogue` with `XxxOptions.entries`. A catalogue
    that registers itself with `@ContributesIntoSet` from commonMain puts the pump into the list of each platform, also of
    one that has no driver for it. Look for this after a merge, too: Medtrum had it from `dev41` (2026-12-31). When the
-   limits of a pump change on purpose, change `app/src/testFull/resources/pump-limits.txt` in the same commit.
+   limits of a pump change on purpose, change `pump-limits.txt` of its module in the same commit.
 6. The history database in shared code: Room for every target, suspend DAO calls (`5a90da2ee0`). Check on the real
    pump that the old records are still there after the update. When the database is in the driver's own module, as
    Diaconn's is (Dana's is in `:pump:dana:common`), it moves before step 5: the packets and the service that use its
